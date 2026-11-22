@@ -3953,10 +3953,13 @@ export const getAllVanishArchive = async (): Promise<VanishArchiveItem[]> => {
   return (await requestResult(tx.objectStore("vanishArchive").getAll())) as VanishArchiveItem[];
 };
 
-export const countVanishArchive = async (): Promise<number> => {
+export const countVanishArchive = async (
+  source?: VanishArchiveItem["source"],
+): Promise<number> => {
   const db = await openDB();
   const tx = db.transaction("vanishArchive", "readonly");
-  return await requestResult(tx.objectStore("vanishArchive").count());
+  const store = tx.objectStore("vanishArchive");
+  return await requestResult(source ? store.index("source").count(source) : store.count());
 };
 
 /**

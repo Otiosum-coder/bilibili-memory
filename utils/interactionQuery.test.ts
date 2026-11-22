@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   buildInteractionDetail,
   buildInteractionStats,
+  countInteractionStates,
   formatInteractionDuration,
   formatInteractionTime,
+  getInteractionStateLabel,
   interactionTimeLabel,
   isInteractionContentGone,
   paginateInteractions,
@@ -63,6 +65,44 @@ describe("buildInteractionStats", () => {
 
   it("空数组不会崩", () => {
     expect(buildInteractionStats([]).total).toBe(0);
+  });
+});
+
+describe("countInteractionStates", () => {
+  it("所有非 listed 状态都计入已不在列表，点赞与投币分别保留条数", () => {
+    const items = [
+      makeItem("like", "BV1aa411c7m0"),
+      makeItem("coin", "BV1aa411c7m0", { state: "unlisted" }),
+      makeItem("like", "BV1bb411c7m1", { state: "retained" }),
+      makeItem("coin", "BV1cc411c7m2", { state: "ended" }),
+      makeItem("like", "BV1dd411c7m3", { state: "content_deleted" }),
+      makeItem("coin", "BV1ee411c7m4", { state: "content_hidden" }),
+    ];
+
+    expect(countInteractionStates({ items })).toEqual({ all: 6, listed: 1, gone: 5 });
+  });
+
+  it("计数遵循同一套搜索规则，支持旧标题、大小写和类型组合", () => {
+    const items = [
+      makeItem("like", "BV1aa411c7m0", { title: "改名后", firstTitle: "Old title" }),
+      makeItem("like", "BV1bb411c7m1", { authorName: "OLD UP", state: "ended" }),
+      makeItem("coin", "BV1cc411c7m2", { title: "Old coin", state: "content_hidden" }),
+      makeItem("like", "BV1dd411c7m3", { title: "无关内容" }),
+    ];
+    const input = { items, type: "like" as const, keyword: "  oLd  " };
+
+    expect(countInteractionStates(input)).toEqual({ all: 2, listed: 1, gone: 1 });
+    const counts = countInteractionStates(input);
+    for (const state of ["all", "listed", "gone"] as const) {
+      expect(counts[state]).toBe(queryInteractions({ ...input, state }).length);
+    }
+  });
+
+  it("空数据和没有匹配项时三项均为零", () => {
+    expect(countInteractionStates({ items: [] })).toEqual({ all: 0, listed: 0, gone: 0 });
+    expect(
+      countInteractionStates({ items: [makeItem("like", "BV1aa411c7m0")], type: "coin" }),
+    ).toEqual({ all: 0, listed: 0, gone: 0 });
   });
 });
 
@@ -415,6 +455,27 @@ describe("buildInteractionDetail：日期与悬停说明", () => {
       NOW,
     );
     expect(detail.date).toBe("2026/10/12");
+  });
+});
+
+describe("状态角标文案", () => {
+  it("retained 按类型区分：点赞过 / 投币过", () => {
+    expect(getInteractionStateLabel("like", "retained")).toBe("点赞过");
+    expect(getInteractionStateLabel("coin", "retained")).toBe("投币过");
+  });
+
+  it("其余状态两种类型文案一致", () => {
+    const cases: Array<[InteractionItem["state"], string]> = [
+      ["listed", "仍在列表"],
+      ["unlisted", "未判定"],
+      ["ended", "B站已不显示"],
+      ["content_deleted", "内容已删除"],
+      ["content_hidden", "内容不可见"],
+    ];
+    for (const [state, label] of cases) {
+      expect(getInteractionStateLabel("like", state)).toBe(label);
+      expect(getInteractionStateLabel("coin", state)).toBe(label);
+    }
   });
 });
 

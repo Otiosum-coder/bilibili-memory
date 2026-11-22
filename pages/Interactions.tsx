@@ -19,12 +19,13 @@ import { PLACEHOLDER_COVER_PATH } from "../utils/imageUrl";
 import {
   INTERACTION_FILTER_OPTIONS,
   INTERACTION_STATE_HINT,
-  INTERACTION_STATE_LABEL,
   INTERACTION_TYPE_LABEL,
   buildInteractionDetail,
   buildInteractionStats,
+  countInteractionStates,
   formatInteractionDuration,
   formatFullDateTime,
+  getInteractionStateLabel,
   interactionAuthorUrl,
   interactionVideoUrl,
   isInteractionContentGone,
@@ -180,7 +181,7 @@ const InteractionCover = ({ item }: { item: InteractionItem }) => {
               : " 尚未核查，下一轮定时同步会检查"
           }`}
         >
-          {INTERACTION_STATE_LABEL[item.state]}
+          {getInteractionStateLabel(item.type, item.state)}
         </span>
       ) : null}
 
@@ -377,14 +378,10 @@ const Interactions = () => {
     [stats],
   );
 
-  const stateCounts = useMemo(() => {
-    const base = { items, type, keyword };
-    return {
-      all: queryInteractions(base).length,
-      listed: queryInteractions({ ...base, state: "listed" }).length,
-      gone: queryInteractions({ ...base, state: "gone" }).length,
-    };
-  }, [items, type, keyword]);
+  const stateCounts = useMemo(
+    () => countInteractionStates({ items, type, keyword }),
+    [items, type, keyword],
+  );
 
   const filtered = useMemo(
     () => queryInteractions({ items, keyword, type, state, sort }),

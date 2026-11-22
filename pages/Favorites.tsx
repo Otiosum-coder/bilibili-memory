@@ -789,29 +789,31 @@ export const Favorites = () => {
     }
   };
 
-  const filteredResources = resources.filter((item) => {
-    if (!keyword) return true;
+  const filteredResources = useMemo(() => {
+    if (!keyword) return resources;
     const lowerKeyword = keyword.toLowerCase();
 
-    switch (searchType) {
-      case "title":
-        return item.title.toLowerCase().includes(lowerKeyword);
-      case "up":
-        return item.upper?.name.toLowerCase().includes(lowerKeyword);
-      case "bvid":
-        return item.bvid && item.bvid.toLowerCase().includes(lowerKeyword);
-      case "avid":
-        return item.id && String(item.id).includes(lowerKeyword);
-      case "all":
-      default:
-        return (
-          item.title.toLowerCase().includes(lowerKeyword) ||
-          item.upper?.name.toLowerCase().includes(lowerKeyword) ||
-          (item.bvid && item.bvid.toLowerCase().includes(lowerKeyword)) ||
-          (item.id && String(item.id).includes(lowerKeyword))
-        );
-    }
-  });
+    return resources.filter((item) => {
+      switch (searchType) {
+        case "title":
+          return item.title.toLowerCase().includes(lowerKeyword);
+        case "up":
+          return item.upper?.name.toLowerCase().includes(lowerKeyword);
+        case "bvid":
+          return item.bvid && item.bvid.toLowerCase().includes(lowerKeyword);
+        case "avid":
+          return item.id && String(item.id).includes(lowerKeyword);
+        case "all":
+        default:
+          return (
+            item.title.toLowerCase().includes(lowerKeyword) ||
+            item.upper?.name.toLowerCase().includes(lowerKeyword) ||
+            (item.bvid && item.bvid.toLowerCase().includes(lowerKeyword)) ||
+            (item.id && String(item.id).includes(lowerKeyword))
+          );
+      }
+    });
+  }, [resources, keyword, searchType]);
 
   const startIndex = (currentPage - 1) * pageSize;
   const currentResources = filteredResources.slice(startIndex, startIndex + pageSize);

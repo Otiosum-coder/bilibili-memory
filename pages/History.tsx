@@ -229,6 +229,12 @@ export const History: React.FC = () => {
       setHistory(items);
       window.scrollTo({ top: 0, behavior: "smooth" });
       setTotalFiltered(total);
+      // 直接翻页、刷新也会更新页码；登记结果，避免随后 effect 再查同一页。
+      previousLoadKeyRef.current = {
+        page,
+        filter: filterKey,
+        loader: `${loadMode}|${pageSize}`,
+      };
       setCurrentPage(page);
       return true;
     } catch (error) {
@@ -265,11 +271,6 @@ export const History: React.FC = () => {
 
   const reload = () => requestLoad(1);
 
-  // 保持最新的 reload 引用：加载相关的 effect 依赖一堆筛选状态，
-  // 用 ref 调用可以避免把 reload 塞进依赖数组后每次渲染都重新加载。
-  const reloadRef = useRef(reload);
-  reloadRef.current = reload;
-
   /** 请求序号：每次发起加载都自增，只有最新一笔的响应允许落地（后来者优先） */
   const requestIdRef = useRef(0);
 
@@ -287,7 +288,7 @@ export const History: React.FC = () => {
   ].join("\u0000");
 
   /**
-   * 唯一的加载入口。
+   * 页码与筛选变化的加载入口；已由翻页或刷新落地的相同键不重复查询。
    *
    * 键（页码 / 筛选 / 加载方式 / 每页条数）任一变化就加载一次：
    * - **只有页码单独变化**才是翻页，用新页码；
@@ -310,6 +311,14 @@ export const History: React.FC = () => {
     // 首次：storage 刚读回来，直接用最终值加载一次
     if (previous === null) {
       void requestLoad(1);
+      return;
+    }
+
+    if (
+      previous.page === current.page &&
+      previous.filter === current.filter &&
+      previous.loader === current.loader
+    ) {
       return;
     }
 

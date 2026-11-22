@@ -30,14 +30,27 @@ export const INTERACTION_TYPE_LABEL: Record<InteractionType, string> = {
  * 我们并没有证据的事（违反本功能设计文档 2.1 节的约定）。改成如实描述：
  * B 站不显示它了，仅此而已。
  */
-export const INTERACTION_STATE_LABEL: Record<InteractionState, string> = {
+const INTERACTION_STATE_LABEL_BASE: Record<Exclude<InteractionState, "retained">, string> = {
   listed: "仍在列表",
   unlisted: "未判定",
-  retained: "点赞过",
   ended: "B站已不显示",
   content_deleted: "内容已删除",
   content_hidden: "内容不可见",
 };
+
+/**
+ * 状态角标文案。`retained` 表示「已掉出 B 站最近 20 条列表，但核查证明互动仍在」，
+ * 点赞说「点赞过」、投币说「投币过」——含义相同，但对投币记录写「点赞过」会误导。
+ */
+export const getInteractionStateLabel = (
+  type: InteractionType,
+  state: InteractionState,
+): string =>
+  state === "retained"
+    ? type === "like"
+      ? "点赞过"
+      : "投币过"
+    : INTERACTION_STATE_LABEL_BASE[state];
 
 /** 悬停说明。每一句都在解释"这个状态是怎么来的、能信到什么程度" */
 export const INTERACTION_STATE_HINT: Record<InteractionState, string> = {
@@ -262,8 +275,8 @@ const compareByDuration = (a: InteractionItem, b: InteractionItem, ascending: bo
  * 而 ES2019 起规范保证 `sort` 稳定，因此结果只由比较函数决定。
  *
  * 早先这里手写插入排序，实测在 5000 条时要 89ms，而原生 sort 只要 2.3ms——
- * 这页每次按键都会跑好几次"近似全量"的查询（`stateCounts` 就跑了三次），
- * 又没给关键词加防抖，插入排序会把输入卡成幻灯片。
+ * 每次关键词变化都要查询，插入排序会把输入卡成幻灯片。状态计数另外单次遍历，
+ * 不参与这里的排序。
  */
 const sortBy = (
   items: InteractionItem[],
@@ -282,6 +295,25 @@ const compareInteractions = (a: InteractionItem, b: InteractionItem, sort: Inter
     default:
       return compareByDate(a, b, false);
   }
+};
+
+/** 统计筛选标签的数量：只应用类型和搜索条件，不为计数生成排序副本。 */
+export const countInteractionStates = (
+  input: Pick<InteractionQueryInput, "items" | "keyword" | "type">,
+): Record<InteractionFilter, number> => {
+  const term = (input.keyword ?? "").trim().toLowerCase();
+  const type = input.type ?? "all";
+  const counts = { all: 0, listed: 0, gone: 0 };
+
+  for (const item of input.items) {
+    if (type !== "all" && item.type !== type) continue;
+    if (!matchKeyword(item, term)) continue;
+    counts.all += 1;
+    if (item.state === "listed") counts.listed += 1;
+    else counts.gone += 1;
+  }
+
+  return counts;
 };
 
 export const queryInteractions = (input: InteractionQueryInput): InteractionItem[] => {

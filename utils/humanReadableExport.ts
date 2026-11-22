@@ -1,7 +1,7 @@
 import { FOLLOWING_STATUS_LABEL, resolveDisplayName, followTimeOf } from "./followingQuery";
 import {
-  INTERACTION_STATE_LABEL,
   INTERACTION_TYPE_LABEL,
+  getInteractionStateLabel,
   interactionTimeLabel,
 } from "./interactionQuery";
 import { VANISH_REASON_LABEL } from "./favVanishedDiff";
@@ -167,7 +167,7 @@ const interactionRow = (item: InteractionItem): unknown[] => [
   item.authorName,
   item.authorMid,
   formatDuration(item.duration),
-  INTERACTION_STATE_LABEL[item.state],
+  getInteractionStateLabel(item.type, item.state),
   formatDateTime(item.interactedAt),
   item.interactedAtExact ? "是" : `否（${interactionTimeLabel(item)}）`,
   formatDateTime(item.firstSeenAt),
@@ -192,7 +192,7 @@ export const buildInteractionsMarkdown = (items: InteractionItem[]): string => {
         INTERACTION_TYPE_LABEL[item.type],
         item.title,
         item.authorName,
-        INTERACTION_STATE_LABEL[item.state],
+        getInteractionStateLabel(item.type, item.state),
         formatDateTime(item.interactedAt),
         formatDateTime(item.firstSeenAt),
       ]),

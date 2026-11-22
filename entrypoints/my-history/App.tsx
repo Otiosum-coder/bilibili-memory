@@ -1,28 +1,42 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { HashRouter, Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
-import { History } from "../../pages/History";
-import { About } from "../../pages/About";
 import { Sidebar } from "../../components/Sidebar";
-import Settings from "../../pages/Settings";
 import ScrollToTopButton from "../../components/ScrollToTopButton";
 import toast, { Toaster } from "react-hot-toast";
-import WebDavSync from "../../pages/WebDavSync";
-import { Favorites } from "../../pages/Favorites";
-import Welcome from "../../pages/Welcome";
 import { UpdateNoticeModal } from "../../components/UpdateNoticeModal";
 import { DataBackupReminderModal } from "../../components/DataBackupReminderModal";
 import { FirstRunGuideModal } from "../../components/FirstRunGuideModal";
-import SubscribedCollections from "../../pages/SubscribedCollections";
-import Following from "../../pages/Following";
-import Interactions from "../../pages/Interactions";
 import Dashboard from "../../pages/Dashboard";
-import Vanished from "../../pages/Vanished";
 import {
   BACKUP_REMINDER_LAST_DISMISSED_AT,
   FIRST_RUN_GUIDE_COMPLETED,
 } from "../../utils/constants";
 import { getStorageValue, setStorageValue } from "../../utils/storage";
-import { exportHistoryToJSON } from "../../utils/export";
+
+const History = lazy(() =>
+  import("../../pages/History").then((module) => ({ default: module.History })),
+);
+const About = lazy(() =>
+  import("../../pages/About").then((module) => ({ default: module.About })),
+);
+const Favorites = lazy(() =>
+  import("../../pages/Favorites").then((module) => ({ default: module.Favorites })),
+);
+const Settings = lazy(() => import("../../pages/Settings"));
+const WebDavSync = lazy(() => import("../../pages/WebDavSync"));
+const Welcome = lazy(() => import("../../pages/Welcome"));
+const SubscribedCollections = lazy(() => import("../../pages/SubscribedCollections"));
+const Following = lazy(() => import("../../pages/Following"));
+const Interactions = lazy(() => import("../../pages/Interactions"));
+const Vanished = lazy(() => import("../../pages/Vanished"));
+
+const RouteLoading = () => (
+  <div className="min-h-screen bg-gray-50/70 p-6 dark:bg-[#0a0a0a]" aria-busy="true">
+    <p role="status" className="py-14 text-center text-sm text-gray-500 dark:text-neutral-400">
+      正在加载页面…
+    </p>
+  </div>
+);
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 const BACKUP_REMINDER_INTERVAL_MS = 7 * DAY_IN_MS;
@@ -88,6 +102,7 @@ const BackupReminderController = () => {
     setIsBackingUp(true);
 
     try {
+      const { exportHistoryToJSON } = await import("../../utils/export");
       await exportHistoryToJSON();
       await dismissReminder();
       toast.success("历史记录 JSON 已开始下载");
@@ -236,23 +251,25 @@ const App = () => {
       <Toaster position="top-center" />
       <MainLayout>
         <div>
-          <Routes>
-            <Route path="/welcome" element={<Welcome />} />
-            {/* 首页 = 总览；历史记录移到 /history */}
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/history" element={<History />} />
-            <Route path="/about" element={<About />} />
-            <Route path="/settings" element={<Settings />} />
-            <Route path="/webdav-sync" element={<WebDavSync />} />
-            <Route path="/favorites" element={<Favorites />} />
-            <Route path="/following" element={<Following />} />
-            <Route path="/interactions" element={<Interactions />} />
-            <Route path="/vanished" element={<Vanished />} />
-            {/* 旧地址保留：总览改做首页后，/dashboard 重定向到 / */}
-            <Route path="/dashboard" element={<Navigate to="/" replace />} />
-            <Route path="/collections" element={<SubscribedCollections />} />
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+          <Suspense fallback={<RouteLoading />}>
+            <Routes>
+              <Route path="/welcome" element={<Welcome />} />
+              {/* 首页 = 总览；历史记录移到 /history */}
+              <Route path="/" element={<Dashboard />} />
+              <Route path="/history" element={<History />} />
+              <Route path="/about" element={<About />} />
+              <Route path="/settings" element={<Settings />} />
+              <Route path="/webdav-sync" element={<WebDavSync />} />
+              <Route path="/favorites" element={<Favorites />} />
+              <Route path="/following" element={<Following />} />
+              <Route path="/interactions" element={<Interactions />} />
+              <Route path="/vanished" element={<Vanished />} />
+              {/* 旧地址保留：总览改做首页后，/dashboard 重定向到 / */}
+              <Route path="/dashboard" element={<Navigate to="/" replace />} />
+              <Route path="/collections" element={<SubscribedCollections />} />
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
         </div>
         <ScrollToTopButton />
       </MainLayout>

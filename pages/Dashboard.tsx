@@ -4,6 +4,9 @@ import toast from "react-hot-toast";
 import { FileText, LayoutDashboard, LogIn, RefreshCw, X } from "lucide-react";
 import {
   FOLLOWING_LAST_SYNC,
+  HISTORY_LAST_SYNC,
+  FAVORITES_LAST_SYNC,
+  FAVORITES_LAST_FULL_SYNC,
   FOLLOWING_SYNC_INTERVAL,
   FOLLOWING_SYNC_PROGRESS,
   FAVORITE_FOLDER_SYNC_PROGRESS,
@@ -18,13 +21,13 @@ import {
 } from "../utils/constants";
 import {
   countFavResources,
+  countVanishArchive,
   countAssets,
   countSubscribedCollectionResources,
   getAllFavFolders,
   getAllFollowing,
   getAllFollowingEvents,
   getAllInteractions,
-  getAllSubscribedCollectionResources,
   getAllSubscribedCollections,
   getAllVanishedFavResources,
   getAllVanishArchive,
@@ -35,6 +38,11 @@ import {
   getTotalHistoryCount,
 } from "../utils/db";
 import { isInvalidatedResource } from "../utils/favVanishedDiff";
+import {
+  createCoalescedRefresh,
+  getDashboardHistoryWindows,
+  readDashboardHistoryWindow,
+} from "../utils/dashboardLoading";
 import {
   collectLiveVanishArchive,
   enrichArchiveFromLive,
@@ -83,6 +91,11 @@ import {
   type MonthlyViewPoint,
   type ReportKind,
 } from "../utils/historyStats";
+import {
+  getTrendChartForRange,
+  getTrendChartOptions,
+  type TrendChartKind,
+} from "../utils/dashboardCharts";
 import { getStorageValue, setStorageValue } from "../utils/storage";
 import type { FollowingEvent, FollowingItem, HistoryEvent } from "../utils/types";
 import type { FollowingSyncProgress } from "../utils/followingSync";
@@ -335,6 +348,36 @@ const DailyChangeChart = ({ points }: { points: DailyChangePoint[] }) => {
   );
 };
 
+const TREND_CHART_HEIGHT = "h-[260px] sm:h-[300px]";
+const TREND_SUMMARY_HEIGHT = "min-h-[64px] sm:min-h-[48px] lg:min-h-[32px]";
+const HOUR_HEADER_HEIGHT = "min-h-[60px] sm:min-h-[44px] xl:min-h-[20px]";
+
+/** SVG 坐标跟随实际容器，宽屏只扩展横轴，不放大整张图的高度和文字。 */
+const useTrendChartSize = () => {
+  const ref = useRef<SVGSVGElement | null>(null);
+  const [size, setSize] = useState({ width: 760, height: 300 });
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const update = () => {
+      const bounds = element.getBoundingClientRect();
+      if (bounds.width <= 0 || bounds.height <= 0) return;
+      const width = Math.round(bounds.width);
+      const height = Math.round(bounds.height);
+      setSize((previous) =>
+        previous.width === width && previous.height === height ? previous : { width, height },
+      );
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  return { ref, ...size };
+};
+
 /**
  * 手写 SVG 柱状图：每日看过的视频数。没有观看的日子保留 0 高度槽位，日期轴保持连续。
  *
@@ -342,8 +385,7 @@ const DailyChangeChart = ({ points }: { points: DailyChangePoint[] }) => {
  * 一次连续观看可能留下几十条记录，用它当柱高会显得"一天看了几十个视频"。
  */
 const DailyViewChart = ({ points }: { points: DailyViewPoint[] }) => {
-  const width = 760;
-  const height = 190;
+  const { ref, width, height } = useTrendChartSize();
   const padLeft = 30;
   const padRight = 6;
   const padTop = 10;
@@ -357,8 +399,9 @@ const DailyViewChart = ({ points }: { points: DailyViewPoint[] }) => {
 
   return (
     <svg
+      ref={ref}
       viewBox={`0 0 ${width} ${height}`}
-      className="w-full text-gray-400 dark:text-neutral-500"
+      className={`${TREND_CHART_HEIGHT} block w-full text-gray-400 dark:text-neutral-500`}
       role="img"
       aria-label="每日观看的视频数"
     >
@@ -447,19 +490,15 @@ const DailyViewChart = ({ points }: { points: DailyViewPoint[] }) => {
   );
 };
 
-/** 日趋势的三种画法。柱状看单日高低，折线看走向，热力图看长期规律（配合"近一年"最合适） */
-type TrendChartKind = "bar" | "line" | "heatmap";
-
-const TREND_CHARTS: Array<{ value: TrendChartKind; label: string }> = [
-  { value: "bar", label: "柱状" },
-  { value: "line", label: "折线" },
-  { value: "heatmap", label: "热力" },
-];
-
 /** 折线图：与柱状图共用同一套坐标轴算法，只是把柱子换成折线 + 面积渐变 */
-const DailyViewLineChart = ({ points }: { points: DailyViewPoint[] }) => {
-  const width = 760;
-  const height = 190;
+const DailyViewLineChart = ({
+  points,
+  showPoints = true,
+}: {
+  points: DailyViewPoint[];
+  showPoints?: boolean;
+}) => {
+  const { ref, width, height } = useTrendChartSize();
   const padLeft = 30;
   const padRight = 6;
   const padTop = 10;
@@ -483,8 +522,9 @@ const DailyViewLineChart = ({ points }: { points: DailyViewPoint[] }) => {
 
   return (
     <svg
+      ref={ref}
       viewBox={`0 0 ${width} ${height}`}
-      className="w-full text-gray-400 dark:text-neutral-500"
+      className={`${TREND_CHART_HEIGHT} block w-full text-gray-400 dark:text-neutral-500`}
       role="img"
       aria-label="每日观看的视频数（折线）"
     >
@@ -535,12 +575,13 @@ const DailyViewLineChart = ({ points }: { points: DailyViewPoint[] }) => {
       />
 
       {coords.map((point) => (
-        <g key={point.day}>
+        <g key={point.day} className="group">
           {point.value > 0 ? (
             <circle
               cx={point.x}
               cy={point.y}
               r={2.5}
+              className={showPoints ? "" : "opacity-0 group-hover:opacity-100"}
               fill="#fff"
               stroke="#db2777"
               strokeWidth={1.4}
@@ -656,7 +697,7 @@ const DailyViewHeatmap = ({ points }: { points: DailyViewPoint[] }) => {
   }
 
   return (
-    <div>
+    <div className={`${TREND_CHART_HEIGHT} flex flex-col`}>
       {/* 图例直接写数量区间：颜色深浅对应"那天看了多少个视频"，不是相对排名 */}
       <div className="flex flex-wrap justify-end gap-x-3 gap-y-1 pb-1 text-[10px] text-gray-400 dark:text-neutral-500">
         {HEAT_LEVEL_CLASS.map((className, index) => (
@@ -668,7 +709,7 @@ const DailyViewHeatmap = ({ points }: { points: DailyViewPoint[] }) => {
       </div>
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        className="w-full"
+        className="min-h-0 w-full flex-1"
         role="img"
         aria-label="每日观看热度"
       >
@@ -915,7 +956,7 @@ const HistoryReportModal = ({
   const dailyAverage =
     report.activeDays > 0 ? Math.round((totalVideos / report.activeDays) * 10) / 10 : 0;
   const hourAxisLabels = buildHourAxisLabels();
-  const [dailyTrendView, setDailyTrendView] = useState<"bar" | "heatmap">("bar");
+  const [dailyTrendView, setDailyTrendView] = useState<TrendChartKind>("bar");
 
   return (
     <div
@@ -1079,14 +1120,13 @@ const HistoryReportModal = ({
                 每日观看趋势
               </h3>
               <p className="mt-1 text-xs text-gray-400 dark:text-neutral-500">
-                按不同视频数，热力模式适合看全年规律
+                {report.kind === "year"
+                  ? "按每日不同视频数，热力模式查看年度活跃分布"
+                  : "按每日不同视频数，柱状比较高低，折线查看变化"}
               </p>
             </div>
             <div className="flex rounded-md border border-gray-200 p-0.5 text-[10px] dark:border-neutral-700">
-              {([
-                { value: "bar", label: "柱状" },
-                { value: "heatmap", label: "热力" },
-              ] as const).map((option) => (
+              {getTrendChartOptions(report.kind === "year" ? 365 : 30).map((option) => (
                 <button
                   key={option.value}
                   type="button"
@@ -1103,8 +1143,10 @@ const HistoryReportModal = ({
               ))}
             </div>
           </div>
-          {dailyTrendView === "heatmap" ? (
+          {dailyTrendView === "heatmap" && report.kind === "year" ? (
             <DailyViewHeatmap points={report.series} />
+          ) : dailyTrendView === "line" && report.kind !== "year" ? (
+            <DailyViewLineChart points={report.series} />
           ) : (
             <DailyViewChart points={report.series} />
           )}
@@ -1368,14 +1410,84 @@ const HourSlotChart = ({ values, labels }: { values: number[]; labels: string[] 
   );
 };
 
+const WatchStatsSkeleton = () => (
+  <div role="status" aria-label="正在加载观看记录统计">
+    <div className="flex flex-wrap gap-x-6 gap-y-2" aria-hidden="true">
+      {Array.from({ length: 4 }).map((_, index) => (
+        <div key={index} className="w-14">
+          <div className="h-4 w-8 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
+          <div className="mt-0.5 h-7 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
+        </div>
+      ))}
+    </div>
+    <div className="mt-2 h-4 w-44 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
+    <div className="mt-4 flex flex-wrap items-center gap-2" aria-hidden="true">
+      {VIEW_WINDOW_OPTIONS.map((option) => (
+        <span
+          key={option.days}
+          className="animate-pulse rounded-full bg-gray-100 px-3 py-1 text-sm text-transparent"
+        >
+          {option.label}
+        </span>
+      ))}
+      <span className="ml-auto h-5 w-24 animate-pulse rounded-full bg-gray-100" />
+    </div>
+    <div className={`${TREND_SUMMARY_HEIGHT} mb-2`} aria-hidden="true">
+      <div className="h-4 w-2/3 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
+    </div>
+    <div
+      className={`mt-3 ${TREND_CHART_HEIGHT} animate-pulse rounded-lg bg-gray-50 dark:bg-neutral-800/50`}
+    />
+    <div className="mt-4 rounded-xl border border-gray-100 p-4 dark:border-neutral-800">
+      <div className={`${HOUR_HEADER_HEIGHT} mb-1`} aria-hidden="true">
+        <div className="h-5 w-44 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
+      </div>
+      <div className="mt-3 h-[132px] animate-pulse rounded bg-gray-50 dark:bg-neutral-800/50" />
+      <div className="mt-1 h-[9px] animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
+    </div>
+    <div className="mt-4 grid gap-4 lg:grid-cols-2" aria-hidden="true">
+      <div className="min-h-[360px]">
+        <div className="mb-2 h-6 w-48 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
+        <div className="h-5 animate-pulse rounded bg-gray-50 dark:bg-neutral-800/50" />
+        <div className="mt-0.5">
+          {Array.from({ length: DASHBOARD_TOP_AUTHOR_LIMIT }).map((_, index) => (
+            <div key={index} className="flex h-7 items-center gap-3">
+              <div className="h-3 w-1/2 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
+              <div className="ml-auto h-3 w-20 animate-pulse rounded bg-gray-100" />
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="flex min-h-[360px] flex-col">
+        <div className="h-5 w-20 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
+        <div className="mt-1 h-4 w-4/5 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
+        <div className="mt-3 space-y-2">
+          {Array.from({ length: 3 }).map((_, index) => (
+            <div
+              key={index}
+              className="h-14 animate-pulse rounded-lg bg-gray-50 dark:bg-neutral-800/50"
+            />
+          ))}
+        </div>
+        <div className="mt-auto h-12 animate-pulse rounded bg-gray-50 dark:bg-neutral-800/50" />
+      </div>
+    </div>
+    <span className="sr-only">正在读取完整观看统计</span>
+  </div>
+);
+
 const Panel = ({
   title,
   hint,
   action,
   children,
   className = "",
+  loading = false,
+  loadingContent,
 }: {
   title: string;
+  loading?: boolean;
+  loadingContent?: React.ReactNode;
   hint?: string;
   /** 标题右侧的操作入口（如「查看更多」）。入口放右上角，不占正文高度 */
   action?: React.ReactNode;
@@ -1392,7 +1504,14 @@ const Panel = ({
         {action}
       </div>
     </div>
-    {children}
+    {loading ? (
+      loadingContent ?? (
+        <div role="status" aria-label={"正在加载" + title} className="space-y-3 py-3">
+          <div className="h-4 w-1/3 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
+          <div className="h-24 animate-pulse rounded-lg bg-gray-50 dark:bg-neutral-800/50" />
+        </div>
+      )
+    ) : children}
   </section>
 );
 
@@ -1431,7 +1550,10 @@ const InfoTip = ({
 export const Dashboard = () => {
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
-  const [secondaryLoading, setSecondaryLoading] = useState(true);
+  const [viewLoading, setViewLoading] = useState(true);
+  const [followingLoading, setFollowingLoading] = useState(true);
+  const [archiveLoading, setArchiveLoading] = useState(true);
+  const [assetsLoading, setAssetsLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [rangeDays, setRangeDays] = useState<number>(30);
   /** 「最近变动」面板：预览条数由常量决定，完整列表在弹窗里 */
@@ -1498,186 +1620,179 @@ export const Dashboard = () => {
     };
   }, []);
 
-  const load = useCallback(async (options: { background?: boolean } = {}) => {
+  const dashboardMountedRef = useRef(true);
+  useEffect(() => {
+    dashboardMountedRef.current = true;
+    return () => { dashboardMountedRef.current = false; };
+  }, []);
+
+  const loadData = useCallback(async (options: { background?: boolean } = {}) => {
+    if (!dashboardMountedRef.current) return;
     if (!options.background) {
       setLoading(true);
-      setSecondaryLoading(true);
+      setViewLoading(true);
+      setFollowingLoading(true);
+      setArchiveLoading(true);
+      setAssetsLoading(true);
     }
+    const windows = getDashboardHistoryWindows(
+      Date.now(), INITIAL_VIEW_WINDOW_DAYS, MAX_VIEW_WINDOW_DAYS,
+    );
     try {
-      // 第一段只读首屏真正要用的数据：KPI、趋势、UP 榜、关注变动。
-      // 图片张数、互动/消失档案这些放第二段，避免拖住首屏。
-      const [
-        historyCount,
-        favoriteCount,
-        folders,
-        collections,
-        followingList,
-        eventList,
-        savedProgress,
-        savedBaseline,
-        savedLastSync,
-        savedInterval,
-        viewEventList,
-        earliestViewAt,
-        savedKpiSnapshot,
-      ] = await Promise.all([
+      // 顶部只等计数和小目录，不再等观看事件、全年报告或图片归档。
+      const [historyCount, favoriteCount, folders, collections, followingList,
+        quickVanishedCount, savedKpiSnapshot] = await Promise.all([
         getTotalHistoryCount(),
         countFavResources(),
         getAllFavFolders(),
         getAllSubscribedCollections(),
         getAllFollowing(),
-        getAllFollowingEvents(),
-        getStorageValue<FollowingSyncProgress | null>(FOLLOWING_SYNC_PROGRESS, null),
-        getStorageValue(HAS_FULL_FOLLOWING_SYNC, false),
-        getStorageValue<number | null>(FOLLOWING_LAST_SYNC, null),
-        getStorageValue(FOLLOWING_SYNC_INTERVAL, DEFAULT_FOLLOWING_SYNC_INTERVAL_MINUTES),
-        getHistoryEventsInRange(
-          Math.floor((Date.now() - INITIAL_VIEW_WINDOW_DAYS * DAY_MS) / 1000),
-          Math.floor(Date.now() / 1000),
-        ),
-        getEarliestHistoryEventViewAt(),
+        countVanishArchive("favorites").catch(() => 0),
         getStorageValue<DashboardKpiSnapshot | null>(DASHBOARD_KPI_SNAPSHOT, null),
       ]);
-
       const collectionResourceCount = await countSubscribedCollectionResources(
         collections.map((collection) => collection.id),
-      ).catch(() => 0);
-
-      // 失效内容的主来源是已落库的消失档案；先用它填 KPI，
-      // 第二段实时合并后再校正，避免首屏长时间显示占位符。
-      const quickVanishArchive = await getAllVanishArchive().catch(() => []);
-      const quickVanishedCount = quickVanishArchive.filter(
-        (entry) => entry.source === "favorites",
-      ).length;
-
+      );
+      if (!dashboardMountedRef.current) return;
       const initialMetrics: DashboardMetrics = {
-        historyCount,
-        favoriteCount,
-        folderCount: folders.length,
-        collectionCount: collections.length,
-        collectionResourceCount,
+        historyCount, favoriteCount, folderCount: folders.length,
+        collectionCount: collections.length, collectionResourceCount,
         vanishedCount: quickVanishedCount,
       };
       setMetrics(initialMetrics);
       setFollowing(followingList);
-      setEvents(eventList);
-      setProgress(savedProgress);
-      setHasBaseline(savedBaseline);
-      setLastSyncAt(savedLastSync);
-      setIntervalMinutes(savedInterval);
-      setViewEvents(viewEventList);
-      setRecordStartedAt(earliestViewAt);
-
       if (!kpiBaselineLoadedRef.current) {
         kpiBaselineLoadedRef.current = true;
         setKpiBaseline(savedKpiSnapshot?.values ?? null);
       }
-
-      // 首屏可以出了
       setLoading(false);
 
-      // 第二段：补合集内容、失效内容、图片归档、互动记录。
-      try {
-        const [
-          fullViewEvents,
-          favorites,
-          collectionResources,
-          assets,
-          avatarAssets,
-          coverAssets,
-          savedCoverArchiveProgress,
-          savedCollectionCoverArchiveProgress,
-          interactionList,
-          storedArchive,
-          legacyArchive,
-          savedInteractionProgress,
-        ] = await Promise.all([
-          // 首屏先用 90 天，这里再补全年；报告和 365 天窗口都依赖完整事件
-          getHistoryEventsInRange(
-            Math.floor((Date.now() - MAX_VIEW_WINDOW_DAYS * DAY_MS) / 1000),
-            Math.floor(Date.now() / 1000),
-          ),
-          getAllFavResources(),
-          getAllSubscribedCollectionResources(),
-          countAssets(),
-          countAssets("avatar"),
-          countAssets("cover"),
-          getStorageValue<CoverArchiveProgress | null>(FAV_COVER_ARCHIVE_PROGRESS, null),
-          getStorageValue<CoverArchiveProgress | null>(COLLECTION_COVER_ARCHIVE_PROGRESS, null),
-          getAllInteractions(),
-          getAllVanishArchive(),
-          getAllVanishedFavResources(),
-          getStorageValue<InteractionSyncProgress | null>(INTERACTIONS_SYNC_PROGRESS, null),
-        ]);
-
-        const archiveItems = normalizeArchiveReasons(
-          enrichArchiveFromLive(
-            mergeVanishArchive(
-              mergeArchiveWithLegacy(storedArchive, legacyArchive),
-              collectLiveVanishArchive({
+      const phases = [
+        (async () => {
+          try {
+            const [completeEvents, earliestViewAt] = await Promise.all([
+              readDashboardHistoryWindow(windows, getHistoryEventsInRange),
+              getEarliestHistoryEventViewAt(),
+            ]);
+            if (!dashboardMountedRef.current) return;
+            // 首次加载和静默刷新都只提交完整窗口，全年统计不显示半成品。
+            setViewEvents(completeEvents);
+            setRecordStartedAt(earliestViewAt);
+          } finally {
+            if (dashboardMountedRef.current) setViewLoading(false);
+          }
+        })(),
+        (async () => {
+          try {
+            const [eventList, savedProgress, savedBaseline, savedLastSync, savedInterval] =
+              await Promise.all([
+                getAllFollowingEvents(),
+                getStorageValue<FollowingSyncProgress | null>(FOLLOWING_SYNC_PROGRESS, null),
+                getStorageValue(HAS_FULL_FOLLOWING_SYNC, false),
+                getStorageValue<number | null>(FOLLOWING_LAST_SYNC, null),
+                getStorageValue(FOLLOWING_SYNC_INTERVAL, DEFAULT_FOLLOWING_SYNC_INTERVAL_MINUTES),
+              ]);
+            if (!dashboardMountedRef.current) return;
+            setEvents(eventList);
+            setProgress(savedProgress);
+            setHasBaseline(savedBaseline);
+            setLastSyncAt(savedLastSync);
+            setIntervalMinutes(savedInterval);
+          } finally {
+            if (dashboardMountedRef.current) setFollowingLoading(false);
+          }
+        })(),
+        (async () => {
+          try {
+            const [favorites, interactionList, storedArchive, legacyArchive,
+              savedInteractionProgress] = await Promise.all([
+              getAllFavResources(), getAllInteractions(), getAllVanishArchive(),
+              getAllVanishedFavResources(),
+              getStorageValue<InteractionSyncProgress | null>(INTERACTIONS_SYNC_PROGRESS, null),
+            ]);
+            if (!dashboardMountedRef.current) return;
+            const archiveItems = normalizeArchiveReasons(
+              enrichArchiveFromLive(
+                mergeVanishArchive(
+                  mergeArchiveWithLegacy(storedArchive, legacyArchive),
+                  collectLiveVanishArchive({
+                    favorites, collections: [], following: followingList,
+                    interactions: interactionList, isInvalidated: isInvalidatedResource,
+                  }),
+                ),
                 favorites,
-                collections: [],
-                following: followingList,
-                interactions: interactionList,
-                isInvalidated: isInvalidatedResource,
-              }),
-            ),
-            favorites,
-          ),
-        );
-        const vanishedCount = archiveItems.filter((item) => item.source === "favorites").length;
-        const currentCollectionIds = new Set(collections.map((collection) => collection.id));
-        const collectionResourceCount = collectionResources.filter((resource) =>
-          currentCollectionIds.has(resource.collection_id),
-        ).length;
-        const favoriteCoverCandidates = favorites.filter((item) => Boolean(item.cover));
-        const nextFavoriteCoverStats = {
-          archived: favoriteCoverCandidates.filter((item) => Boolean(item.coverAssetId)).length,
-          total: favoriteCoverCandidates.length,
-        };
-
-        const nextMetrics: DashboardMetrics = {
-          ...initialMetrics,
-          collectionResourceCount,
-          vanishedCount,
-        };
-        setMetrics(nextMetrics);
-        setFavoriteCoverStats(nextFavoriteCoverStats);
-        setViewEvents(fullViewEvents);
-        setAssetCount(assets);
-        setAvatarAssetCount(avatarAssets);
-        setCoverAssetCount(coverAssets);
-        setCoverArchiveProgress(savedCoverArchiveProgress);
-        setCollectionCoverArchiveProgress(savedCollectionCoverArchiveProgress);
-        setInteractions(interactionList);
-        setInteractionProgress(savedInteractionProgress);
-
-        const kpiValues: Record<string, number> = {
-          historyCount,
-          favoriteCount: favorites.length,
-          collectionCount: collections.length,
-          collectionResourceCount,
-          followingCount: followingList.length,
-          vanishedCount,
-        };
-        void setStorageValue<DashboardKpiSnapshot>(DASHBOARD_KPI_SNAPSHOT, {
-          at: Date.now(),
-          values: kpiValues,
-        }).catch((error) => {
-          console.warn("保存总览 KPI 快照失败:", error);
-        });
-
-      } catch (error) {
-        console.error("加载总览次要数据失败:", error);
-      }
+              ),
+            );
+            const vanishedCount = archiveItems.filter(
+              (item) => item.source === "favorites",
+            ).length;
+            const candidates = favorites.filter((item) => Boolean(item.cover));
+            setMetrics((current) => ({ ...current, vanishedCount }));
+            setFavoriteCoverStats({
+              archived: candidates.filter((item) => Boolean(item.coverAssetId)).length,
+              total: candidates.length,
+            });
+            setInteractions(interactionList);
+            setInteractionProgress(savedInteractionProgress);
+            // 涨跌基准与实际展示的原生计数保持同一口径。
+            await setStorageValue<DashboardKpiSnapshot>(DASHBOARD_KPI_SNAPSHOT, {
+              at: Date.now(),
+              values: {
+                historyCount, favoriteCount, collectionCount: collections.length,
+                collectionResourceCount, followingCount: followingList.length, vanishedCount,
+              },
+            }).catch((error) => console.warn("保存总览 KPI 快照失败:", error));
+          } finally {
+            if (dashboardMountedRef.current) setArchiveLoading(false);
+          }
+        })(),
+        (async () => {
+          try {
+            const [assets, avatarAssets, coverAssets, savedCover, savedCollectionCover] =
+              await Promise.all([
+                countAssets(), countAssets("avatar"), countAssets("cover"),
+                getStorageValue<CoverArchiveProgress | null>(FAV_COVER_ARCHIVE_PROGRESS, null),
+                getStorageValue<CoverArchiveProgress | null>(
+                  COLLECTION_COVER_ARCHIVE_PROGRESS, null,
+                ),
+              ]);
+            if (!dashboardMountedRef.current) return;
+            setAssetCount(assets);
+            setAvatarAssetCount(avatarAssets);
+            setCoverAssetCount(coverAssets);
+            setCoverArchiveProgress(savedCover);
+            setCollectionCoverArchiveProgress(savedCollectionCover);
+          } finally {
+            if (dashboardMountedRef.current) setAssetsLoading(false);
+          }
+        })(),
+      ];
+      const results = await Promise.allSettled(phases);
+      results.forEach((result, index) => {
+        if (result.status === "rejected") {
+          console.error("加载总览分区失败:", index, result.reason);
+        }
+      });
     } catch (error) {
       console.error("加载总览失败:", error);
-      toast.error("加载总览失败");
+      if (dashboardMountedRef.current) toast.error("加载总览失败");
     } finally {
-      setLoading(false);
-      setSecondaryLoading(false);
+      if (dashboardMountedRef.current) {
+        setLoading(false);
+        setViewLoading(false);
+        setFollowingLoading(false);
+        setArchiveLoading(false);
+        setAssetsLoading(false);
+      }
     }
   }, []);
+
+  // 不缓存结果；并发通知合并，读取期间的变化再补读一轮。
+  const refresh = useMemo(() => createCoalescedRefresh(loadData), [loadData]);
+  const load = useCallback(
+    (options: { background?: boolean } = {}) => refresh(options),
+    [refresh],
+  );
 
   useEffect(() => {
     // 恢复最早的总览刷新方式：每次进入总览都从 IndexedDB 重新读取，
@@ -1716,11 +1831,17 @@ export const Dashboard = () => {
         FAVORITE_FOLDER_SYNC_PROGRESS,
         ALL_FAVORITE_FOLDERS_SYNC_PROGRESS,
         COLLECTION_ARCHIVE_SYNC_PROGRESS,
+        FOLLOWING_SYNC_PROGRESS,
+        INTERACTIONS_SYNC_PROGRESS,
       ].some((key) => {
         const next = changes[key] as { newValue?: { status?: string } } | undefined;
         return next?.newValue?.status === "completed";
       });
-      if (!completed && !(COLLECTION_LATEST_UPDATED_ID in changes)) return;
+      const dataChanged = [
+        COLLECTION_LATEST_UPDATED_ID, HISTORY_LAST_SYNC, FOLLOWING_LAST_SYNC,
+        FAVORITES_LAST_SYNC, FAVORITES_LAST_FULL_SYNC,
+      ].some((key) => key in changes);
+      if (!completed && !dataChanged) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         void load({ background: true });
@@ -1757,7 +1878,7 @@ export const Dashboard = () => {
 
   useEffect(() => {
     const listener = (changes: Record<string, unknown>) => {
-      if (FAV_COVER_ARCHIVE_PROGRESS in changes) {
+      if (FAV_COVER_ARCHIVE_PROGRESS in changes || COLLECTION_COVER_ARCHIVE_PROGRESS in changes) {
         void refreshArchiveStats();
       }
     };
@@ -2153,11 +2274,14 @@ export const Dashboard = () => {
                 />
               ))}
             </div>
-            <div className="rounded-xl border border-gray-100 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
-              <div className="h-4 w-24 animate-pulse rounded bg-gray-100 dark:bg-neutral-800/70" />
-              <div className="mt-4 h-28 animate-pulse rounded-lg bg-gray-100 dark:bg-neutral-800/70" />
-              <div className="mt-3 h-52 animate-pulse rounded-lg bg-gray-50 dark:bg-neutral-800/40" />
-            </div>
+            <Panel
+              title="观看记录统计"
+              hint="正在读取观看记录…"
+              loading
+              loadingContent={<WatchStatsSkeleton />}
+            >
+              {null}
+            </Panel>
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="h-56 animate-pulse rounded-xl bg-gray-100 dark:bg-neutral-800/70" />
               <div className="h-56 animate-pulse rounded-xl bg-gray-100 dark:bg-neutral-800/70" />
@@ -2233,12 +2357,16 @@ export const Dashboard = () => {
             {/* 观看记录统计：回答"我看了什么"，报告按记录覆盖天数门控 */}
             <Panel
               title="观看记录统计"
+              loading={viewLoading}
+              loadingContent={<WatchStatsSkeleton />}
               hint={
-                !recordStartedAt
-                  ? "还没有观看记录"
-                  : realtimeSince && recordStartedAt < realtimeSince - DAY_MS / 1000
-                    ? `实时记录自 ${formatRecordStart(realtimeSince)}（更早为历史快照）`
-                    : `记录自 ${formatRecordStart(recordStartedAt)}`
+                viewLoading
+                  ? "正在读取观看记录…"
+                  : !recordStartedAt
+                    ? "还没有观看记录"
+                    : realtimeSince && recordStartedAt < realtimeSince - DAY_MS / 1000
+                      ? `实时记录自 ${formatRecordStart(realtimeSince)}（更早为历史快照）`
+                      : `记录自 ${formatRecordStart(recordStartedAt)}`
               }
             >
               <div className="flex flex-wrap gap-x-6 gap-y-2">
@@ -2273,7 +2401,10 @@ export const Dashboard = () => {
                   <button
                     key={option.days}
                     type="button"
-                    onClick={() => setViewWindowDays(option.days)}
+                    onClick={() => {
+                      setViewWindowDays(option.days);
+                      setTrendChart((current) => getTrendChartForRange(option.days, current));
+                    }}
                     className={`rounded-full px-3 py-1 text-sm transition-colors ${
                       viewWindowDays === option.days
                         ? "bg-pink-50 font-medium text-pink-600 dark:bg-pink-500/10 dark:text-pink-400"
@@ -2285,11 +2416,12 @@ export const Dashboard = () => {
                 ))}
                 {/* 画法切换：柱状看单日高低、折线看走向、热力图看长期规律 */}
                 <span className="ml-auto flex items-center gap-1">
-                  {TREND_CHARTS.map((option) => (
+                  {getTrendChartOptions(viewWindowDays).map((option) => (
                     <button
                       key={option.value}
                       type="button"
                       onClick={() => setTrendChart(option.value)}
+                      aria-pressed={trendChart === option.value}
                       className={`rounded-full px-2.5 py-0.5 text-xs transition-colors ${
                         trendChart === option.value
                           ? "bg-pink-50 font-medium text-pink-600 dark:bg-pink-500/10 dark:text-pink-400"
@@ -2302,27 +2434,35 @@ export const Dashboard = () => {
                 </span>
               </div>
 
-              <p className="mb-2 text-xs text-gray-400 dark:text-neutral-500">
+              <p
+                className={`${TREND_SUMMARY_HEIGHT} mb-2 text-xs text-gray-400
+                  dark:text-neutral-500`}
+              >
                 窗口内：活跃 {windowSummary.activeDays} 天 · 视频 {windowSummary.uniqueContents} 个 ·
                 完整播放 {windowSummary.completedPlays} 次 · 单日最高{" "}
                 {peakDay ? `${formatDayLabel(peakDay.day)} · ${peakDay.uniqueContents} 个视频` : "—"}
                 {chartSeries.length > 0 && chartSeries.length < dailySeries.length
                   ? ` · 图表从 ${formatDayLabel(chartSeries[0].day)} 开始`
                   : ""}
-                {trendChart === "heatmap" && viewWindowDays < 90
-                  ? "（热力图更适合「近 90 天」或「近一年」）"
-                  : ""}
               </p>
 
               <div className="mt-3">
                 {chartSeries.length === 0 ? (
-                  <div className="flex h-[190px] items-center justify-center rounded-xl border border-dashed border-gray-200 text-sm text-gray-400 dark:border-neutral-800 dark:text-neutral-500">
+                  <div
+                    className={`${TREND_CHART_HEIGHT} flex items-center justify-center rounded-xl
+                      border border-dashed border-gray-200 text-sm text-gray-400
+                      dark:border-neutral-800 dark:text-neutral-500`}
+                  >
                     这个窗口里还没有观看记录
                   </div>
                 ) : (
                   <>
-                    {trendChart === "bar" ? <DailyViewChart points={chartSeries} /> : null}
-                    {trendChart === "line" ? <DailyViewLineChart points={chartSeries} /> : null}
+                    {trendChart === "bar" ? (
+                      <DailyViewChart points={chartSeries} />
+                    ) : null}
+                    {trendChart === "line" ? (
+                      <DailyViewLineChart points={chartSeries} showPoints={viewWindowDays < 90} />
+                    ) : null}
                     {trendChart === "heatmap" ? <DailyViewHeatmap points={chartSeries} /> : null}
                   </>
                 )}
@@ -2331,7 +2471,10 @@ export const Dashboard = () => {
               {/* 「最爱时段」不再单独占一张卡片：它就是这张分布图上的最高点，
                   并成一行显示（右对齐的小结），整块图才能占满整行、24 根柱子全部显示出来。 */}
               <div className="mt-4 rounded-xl border border-gray-100 p-4 dark:border-neutral-800">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div
+                  className={`${HOUR_HEADER_HEIGHT} flex flex-wrap items-baseline
+                    justify-between gap-2`}
+                >
                   {/* 用不同视频数：按记录会被长视频带偏。
                       不再画"星期分布"——周几看得多对回顾没有指导意义，"几点看得多"才有。 */}
                   <p className="flex items-center gap-1.5 text-sm font-medium text-gray-700 dark:text-neutral-200">
@@ -2356,7 +2499,7 @@ export const Dashboard = () => {
               </div>
 
               <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                <div>
+                <div className="min-h-[360px]">
                   <div className="mb-2 flex flex-wrap items-center gap-2">
                     <p className="text-sm font-medium text-gray-700 dark:text-neutral-200">
                       最近在看的 UP 主
@@ -2443,7 +2586,7 @@ export const Dashboard = () => {
                   </ul>
                 </div>
 
-                <div className="flex h-full flex-col">
+                <div className="flex h-full min-h-[360px] flex-col">
                   <p className="text-sm font-medium text-gray-700 dark:text-neutral-200">
                     观看报告
                   </p>
@@ -2544,6 +2687,7 @@ export const Dashboard = () => {
               {/* B2. 互动记录构成（点赞 / 投币） */}
               <Panel
                 title="互动记录构成"
+                loading={archiveLoading}
                 hint={`共 ${interactionStats.total} 条（${INTERACTION_TYPE_LABEL.like} ${interactionStats.like} / ${INTERACTION_TYPE_LABEL.coin} ${interactionStats.coin}）`}
               >
                 {interactionStats.total === 0 ? (
@@ -2596,6 +2740,7 @@ export const Dashboard = () => {
             {/* C. 每日变动趋势 */}
             <Panel
               title="每日变动趋势"
+              loading={followingLoading}
               hint={windowEventCount > 0 ? `窗口内 ${windowEventCount} 条` : undefined}
             >
               <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -2658,6 +2803,7 @@ export const Dashboard = () => {
               {/* 最近变动：面板只放最近几条预览，筛选与翻更多都在「查看更多」弹窗里 */}
               <Panel
                 title="最近变动"
+                loading={followingLoading}
                 hint={events.length === 0 ? undefined : `共 ${events.length} 条`}
                 action={
                   events.length === 0 ? undefined : (
@@ -2707,7 +2853,8 @@ export const Dashboard = () => {
               </Panel>
 
               {/* F. 数据健康度 */}
-              <Panel title="数据健康度">
+              <Panel title="数据健康度"
+                loading={followingLoading || archiveLoading || assetsLoading}>
                 <dl className="space-y-2 text-sm">
                   {(
                     [

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import {
@@ -54,6 +54,10 @@ export const SubscribedCollections = () => {
   const [localCounts, setLocalCounts] = useState<Record<number, number>>({});
   const [isSyncingCollections, setIsSyncingCollections] = useState(false);
   const [isSyncingResources, setIsSyncingResources] = useState(false);
+  const selectedCollectionIdRef = useRef(selectedCollectionId);
+  selectedCollectionIdRef.current = selectedCollectionId;
+  const resourceRequestIdRef = useRef(0);
+  const resourceRefreshesRef = useRef(new Map<number, Promise<void>>());
   const [currentPage, setCurrentPage] = useState(1);
   const [keyword, setKeyword] = useState("");
   const [searchType, setSearchType] = useState<SearchType>("all");
@@ -240,7 +244,12 @@ export const SubscribedCollections = () => {
   };
 
   const loadResources = async (collectionId: number) => {
+    const requestId = (resourceRequestIdRef.current += 1);
+    const isCurrent = () =>
+      selectedCollectionIdRef.current === collectionId &&
+      requestId === resourceRequestIdRef.current;
     const list = await getSubscribedCollectionResources(collectionId);
+    if (!isCurrent()) return;
     // 把该合集里「已消失」的视频从消失档案合并回来一起显示，并打本地保留标记。
     // 消失档案是独立存储，合集页默认只读 subscribedCollectionResources；
     // 不合并的话已删稿件在合集页会「凭空少几条」。
@@ -284,13 +293,12 @@ export const SubscribedCollections = () => {
     } catch (error) {
       console.warn("合并合集消失档案失败:", error);
     }
+    if (!isCurrent()) return;
     setResources(
       ([...list, ...vanishedItems] as SubscribedCollectionResource[]).sort(
         (a, b) => a.index - b.index,
       ),
     );
-    setCurrentPage(1);
-    setKeyword("");
   };
 
   const refreshCollections = async () => {
@@ -307,29 +315,37 @@ export const SubscribedCollections = () => {
     }
   };
 
-  const refreshResources = async (collection: SubscribedCollection) => {
-    // B 站已删除的合集只存在本地，刷新时不能再向 B 站请求内容。
-    if (collection.localRestore) {
-      await loadResources(collection.id).catch(() =>
-        toast.error("加载本地合集内容失败"),
-      );
-      return;
-    }
+  const refreshResources = (collection: SubscribedCollection): Promise<void> => {
+    const isCurrent = () => selectedCollectionIdRef.current === collection.id;
+    if (isCurrent()) setIsSyncingResources(true);
 
-    setIsSyncingResources(true);
-    try {
-      const response = await browser.runtime.sendMessage({
-        action: "syncSubscribedCollectionResources",
-        collectionId: collection.id,
-        mid: collection.mid,
-      });
-      if (!response?.success) throw new Error(response?.error || "同步合集内容失败");
-      await loadResources(collection.id);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "同步合集内容失败");
-    } finally {
-      setIsSyncingResources(false);
-    }
+    // 快速切走再切回来时，复用同一合集仍在进行的同步。
+    const pending = resourceRefreshesRef.current.get(collection.id);
+    if (pending) return pending;
+
+    const refresh = (async () => {
+      try {
+        // B 站已删除的合集只存在本地，刷新时不能再向 B 站请求内容。
+        if (!collection.localRestore) {
+          const response = await browser.runtime.sendMessage({
+            action: "syncSubscribedCollectionResources",
+            collectionId: collection.id,
+            mid: collection.mid,
+          });
+          if (!response?.success) throw new Error(response?.error || "同步合集内容失败");
+        }
+        if (isCurrent()) await loadResources(collection.id);
+      } catch (error) {
+        if (isCurrent()) {
+          toast.error(error instanceof Error ? error.message : "同步合集内容失败");
+        }
+      } finally {
+        resourceRefreshesRef.current.delete(collection.id);
+        if (isCurrent()) setIsSyncingResources(false);
+      }
+    })();
+    resourceRefreshesRef.current.set(collection.id, refresh);
+    return refresh;
   };
 
   useEffect(() => {
@@ -358,42 +374,63 @@ export const SubscribedCollections = () => {
   }, [collections, collectionArchives]);
 
   useEffect(() => {
-    if (!selectedCollection) {
-      setResources([]);
-      return;
-    }
+    selectedCollectionIdRef.current = selectedCollectionId;
+    setResources([]);
+    setIsSyncingResources(false);
+    if (!selectedCollection) return;
 
-    loadResources(selectedCollection.id).catch(() => toast.error("加载合集内容缓存失败"));
-    refreshResources(selectedCollection);
+    // 只有切换合集才清空搜索、归页；同步回读保留用户当前的检索位置。
+    setCurrentPage(1);
+    setKeyword("");
+    void loadResources(selectedCollection.id).catch(() => {
+      if (selectedCollectionIdRef.current === selectedCollection.id) {
+        toast.error("加载合集内容缓存失败");
+      }
+    });
+    if (!selectedCollection.localRestore) void refreshResources(selectedCollection);
+
+    return () => {
+      selectedCollectionIdRef.current = null;
+      resourceRequestIdRef.current += 1;
+    };
   }, [selectedCollectionId]);
 
   const displayResources = archiveDetail ? archiveResources : resources;
 
-  const filteredResources = displayResources.filter((item) => {
-    if (!keyword) return true;
+  const filteredResources = useMemo(() => {
+    if (!keyword) return displayResources;
     const lowerKeyword = keyword.toLowerCase();
 
-    switch (searchType) {
-      case "title":
-        return item.title.toLowerCase().includes(lowerKeyword);
-      case "up":
-        return item.author_name.toLowerCase().includes(lowerKeyword);
-      case "bvid":
-        return item.bvid.toLowerCase().includes(lowerKeyword);
-      case "avid":
-        return String(item.aid).includes(lowerKeyword);
-      case "all":
-      default:
-        return (
-          item.title.toLowerCase().includes(lowerKeyword) ||
-          item.author_name.toLowerCase().includes(lowerKeyword) ||
-          item.bvid.toLowerCase().includes(lowerKeyword) ||
-          String(item.aid).includes(lowerKeyword)
-        );
-    }
-  });
+    return displayResources.filter((item) => {
+      switch (searchType) {
+        case "title":
+          return item.title.toLowerCase().includes(lowerKeyword);
+        case "up":
+          return item.author_name.toLowerCase().includes(lowerKeyword);
+        case "bvid":
+          return item.bvid.toLowerCase().includes(lowerKeyword);
+        case "avid":
+          return String(item.aid).includes(lowerKeyword);
+        case "all":
+        default:
+          return (
+            item.title.toLowerCase().includes(lowerKeyword) ||
+            item.author_name.toLowerCase().includes(lowerKeyword) ||
+            item.bvid.toLowerCase().includes(lowerKeyword) ||
+            String(item.aid).includes(lowerKeyword)
+          );
+      }
+    });
+  }, [displayResources, keyword, searchType]);
 
-  const startIndex = (currentPage - 1) * pageSize;
+  const resourcePageCount = Math.max(1, Math.ceil(filteredResources.length / pageSize));
+  const visiblePage = Math.min(currentPage, resourcePageCount);
+  useEffect(() => {
+    // 同步可能减少匹配项；保留搜索和有效页，越界时落到最后一页。
+    setCurrentPage((page) => Math.min(page, resourcePageCount));
+  }, [resourcePageCount]);
+
+  const startIndex = (visiblePage - 1) * pageSize;
   const currentResources = filteredResources.slice(startIndex, startIndex + pageSize);
   const searchLabel =
     SEARCH_OPTIONS.find((option) => option.value === searchType)?.label || "综合搜索";
@@ -769,7 +806,7 @@ export const SubscribedCollections = () => {
 
               <div className="mt-8">
                 <Pagination
-                  currentPage={currentPage}
+                  currentPage={visiblePage}
                   totalItems={filteredResources.length}
                   pageSize={pageSize}
                   onPageChange={(page) => {
