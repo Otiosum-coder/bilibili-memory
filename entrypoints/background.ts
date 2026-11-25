@@ -13,6 +13,8 @@ import {
   LOCAL_HISTORY_BACKUP_ALARM,
   FAVORITE_FOLDER_SYNC_PROGRESS,
   ALL_FAVORITE_FOLDERS_SYNC_PROGRESS,
+  FAV_SYNCED_MEDIA_COUNTS,
+  FAV_HIDDEN_GAP,
   HISTORY_SYNC_WATERMARK_VIEW_AT,
   HAS_FULL_FOLLOWING_SYNC,
   FOLLOWING_LAST_SYNC,
@@ -48,6 +50,7 @@ import {
   DEFAULT_INTERACTIONS_SYNC_INTERVAL_MINUTES,
   DEFAULT_INTERACTIONS_PAGE_TRIGGER_GAP_MINUTES,
   THIRD_PARTY_NAME_LOOKUP_PROGRESS,
+  THIRD_PARTY_SERVICE_STATUS,
 } from "../utils/constants";
 import {
   saveFavFolders,
@@ -102,7 +105,12 @@ import {
   applyInteractionCoverAssets,
   smartMergeInteractions,
 } from "../utils/db";
-import { getStorageValue, setStorageValue } from "../utils/storage";
+import {
+  getStorageValue,
+  removeStorageValue,
+  setStorageValue,
+  setStorageValues,
+} from "../utils/storage";
 import { recordStorageWarning } from "../utils/storageHealth";
 import {
   ensureDirectory,
@@ -142,12 +150,16 @@ import {
 } from "../utils/favVanishedDiff";
 import { probeFavoriteResource } from "../utils/favRepairProbe";
 import {
+  describeLookupFailure,
   fetchThirdPartyFormerNames,
+  isServiceWideLookupFailure,
   pickFormerNameCandidates,
   THIRD_PARTY_LOOKUP_INTERVAL_MS,
   THIRD_PARTY_LOOKUP_MAX_CONSECUTIVE_FAILURES,
   type FormerNameBatchResult,
   type FormerNameLookupProgress,
+  type LookupFailureKind,
+  type ThirdPartyServiceStatus,
 } from "../utils/thirdPartyNameLookup";
 import {
   buildCollectionArchiveItem,
@@ -775,6 +787,39 @@ export default defineBackground(() => {
     }
   };
 
+  /**
+   * 同步成功后记录该收藏夹的线上数量，供收藏夹页判断"是否又新增了内容"；
+   * 全量同步仍补不齐时记下隐藏条目结论，让角标转灰而不是一直催促。
+   */
+  const recordFavoriteFolderSyncOutcome = async (
+    folder: { id: number; media_count: number },
+    mode: "incremental" | "full",
+    onlineCount: number,
+  ) => {
+    const key = String(folder.id);
+    const syncedCounts = await getStorageValue<Record<string, number>>(
+      FAV_SYNCED_MEDIA_COUNTS,
+      {},
+    );
+    const hiddenGaps = await getStorageValue<
+      Record<string, { mediaCount: number; at: number }>
+    >(FAV_HIDDEN_GAP, {});
+
+    syncedCounts[key] = folder.media_count;
+    if (mode === "full") {
+      if (folder.media_count > 0 && onlineCount < folder.media_count) {
+        hiddenGaps[key] = { mediaCount: folder.media_count, at: Date.now() };
+      } else {
+        delete hiddenGaps[key];
+      }
+    }
+
+    await setStorageValues({
+      [FAV_SYNCED_MEDIA_COUNTS]: syncedCounts,
+      [FAV_HIDDEN_GAP]: hiddenGaps,
+    });
+  };
+
   const handleSyncFavoriteFolder = async (
     message: SyncFavoriteFolderRequest,
     sendResponse: (response: SyncFavoriteFolderResponse) => void,
@@ -844,6 +889,9 @@ export default defineBackground(() => {
         onlineResourceIds: [],
         startedAt,
       };
+      // 取不到进度时按"已覆盖"处理，避免把不确定的一轮误记成隐藏条目
+      const onlineCountForOutcome = progress?.onlineResourceIds.length ?? folder.media_count;
+      await recordFavoriteFolderSyncOutcome(folder, mode, onlineCountForOutcome);
       await updateFavoriteFolderSyncProgress({
         folderId,
         folderTitle: folder.title,
@@ -1103,6 +1151,11 @@ export default defineBackground(() => {
           true,
         );
 
+        await recordFavoriteFolderSyncOutcome(
+          onlineFolder,
+          isFullSync ? "full" : "incremental",
+          onlineResourceIds.length,
+        );
         const currentFailureIndex = failedFolders.findIndex((item) => item.id === folder.id);
         if (currentFailureIndex >= 0) failedFolders.splice(currentFailureIndex, 1);
 
@@ -3545,6 +3598,8 @@ export default defineBackground(() => {
         updatedAt: Date.now(),
         completedAt: undefined as number | undefined,
         message: undefined as string | undefined,
+        failureKind: undefined as LookupFailureKind | undefined,
+        lastError: undefined as string | undefined,
       };
       const flushProgress = async () => {
         progress.updatedAt = Date.now();
@@ -3561,6 +3616,7 @@ export default defineBackground(() => {
       }
 
       let consecutiveFailures = 0;
+      let clearedServiceStatus = false;
       for (const item of candidates) {
         if (formerNameBatchCancelled) {
           result.cancelled = true;
@@ -3581,14 +3637,38 @@ export default defineBackground(() => {
           }
           consecutiveFailures = 0;
           if (lookup.names.length > 0) result.found += 1;
+          // 一旦有请求真正成功，说明服务已恢复：清掉之前的“不可用”标记
+          if (!clearedServiceStatus) {
+            clearedServiceStatus = true;
+            await removeStorageValue(THIRD_PARTY_SERVICE_STATUS).catch(() => undefined);
+          }
         } else {
           // 失败不写时间戳，下次还能重试；只累计用于判断是否该停
           result.failed += 1;
           consecutiveFailures += 1;
+          result.failureKind = lookup.failureKind;
+          progress.failureKind = lookup.failureKind;
+          progress.lastError = lookup.message;
           console.warn(`查询曾用名失败（${item.mid}）: ${lookup.message ?? "未知错误"}`);
-          if (consecutiveFailures >= THIRD_PARTY_LOOKUP_MAX_CONSECUTIVE_FAILURES) {
+
+          // 超时 / 无法连接 / 52x / 限流 / 响应不是 JSON：再查下一个人也是白等，
+          // 立刻停掉整批并把第三方原话展示给用户。
+          const serviceWide = isServiceWideLookupFailure(lookup);
+          if (serviceWide || consecutiveFailures >= THIRD_PARTY_LOOKUP_MAX_CONSECUTIVE_FAILURES) {
+            const reason = serviceWide
+              ? (lookup.message ?? describeLookupFailure(lookup.failureKind))
+              : `连续 ${consecutiveFailures} 次查询失败：${lookup.message ?? describeLookupFailure(lookup.failureKind)}`;
             progress.status = "failed";
-            progress.message = lookup.message ?? "连续查询失败";
+            result.serviceUnavailable = true;
+            result.serviceReason = reason;
+            progress.message = `已暂停本轮查询：${reason}`;
+            const serviceStatus: ThirdPartyServiceStatus = {
+              state: "down",
+              at: Date.now(),
+              reason,
+              failureKind: lookup.failureKind,
+            };
+            await setStorageValue(THIRD_PARTY_SERVICE_STATUS, serviceStatus).catch(() => undefined);
             break;
           }
         }
@@ -3639,12 +3719,16 @@ export default defineBackground(() => {
 
     try {
       const result = await task;
+      const notFound = Math.max(0, result.done - result.found - result.failed);
       const message = result.cancelled
         ? `已停止：本轮查询 ${result.done} 人`
-        : result.total === 0
-          ? "所有关注都已查询过"
-          : `本轮查询 ${result.done} 人，${result.found} 人有曾用名` +
-            (result.failed > 0 ? `，${result.failed} 人失败` : "");
+        : result.serviceUnavailable
+          ? `已暂停本轮查询：${result.serviceReason ?? "第三方服务不可用"}`
+          : result.total === 0
+            ? "所有关注都已查询过"
+            : `本轮查询 ${result.done} 人，${result.found} 人有曾用名` +
+              (notFound > 0 ? `，${notFound} 人未收录` : "") +
+              (result.failed > 0 ? `，${result.failed} 人查询异常` : "");
       sendResponse({ success: true, ...result, message });
     } catch (error) {
       console.error("第三方曾用名查询失败:", error);

@@ -12,8 +12,11 @@ import type { FollowingItem } from "./types";
 
 export const THIRD_PARTY_NAME_ENDPOINT = "https://api.aicu.cc/api/v4/user/getusermark";
 
-/** 单次请求超时。接口无文档，超时就当失败，绝不重试到天荒地老 */
-export const THIRD_PARTY_LOOKUP_TIMEOUT_MS = 15_000;
+/**
+ * 单次请求超时。第三方接口经常整体宕机（实测会返回 Cloudflare 522 源站超时），
+ * 所以宁可 10 秒就放弃并明确报错，也不要把整批查询拖成几十分钟。
+ */
+export const THIRD_PARTY_LOOKUP_TIMEOUT_MS = 10_000;
 
 /**
  * 两次查询之间的间隔。目标是人家的第三方站点，不是 B 站官方接口：
@@ -39,12 +42,110 @@ export const THIRD_PARTY_LOOKUP_STALE_MS = 60_000;
 const MAX_NAME_LENGTH = 30;
 const MAX_NAMES_PER_USER = 200;
 
+/** 失败分类：只用来决定要不要重试、以及给人看什么文案，绝不写进用户数据 */
+export type LookupFailureKind =
+  | "timeout"
+  | "network"
+  | "server"
+  | "rate_limited"
+  | "blocked"
+  | "parse"
+  | "unknown";
+
 export interface ThirdPartyLookupResult {
   ok: boolean;
   /** 清洗后的曾用名（可能是空数组：接口正常返回但未收录） */
   names: string[];
   message?: string;
+  /** 失败原因分类；ok 为 true 时不设置 */
+  failureKind?: LookupFailureKind;
+  /** HTTP 状态码（fetch 真拿到响应时才有），用于区分 522 这类网关错误 */
+  httpStatus?: number;
 }
+
+/** 连续服务型错误后记录的服务健康状态。页面据此暂停自动重试，避免一路打到底 */
+export interface ThirdPartyServiceStatus {
+  state: "down";
+  at: number;
+  reason: string;
+  failureKind?: LookupFailureKind;
+}
+
+/** 服务标记为不可用后的冷却时间：到期自动允许再试 */
+export const THIRD_PARTY_SERVICE_DOWN_TTL_MS = 12 * 60 * 1000;
+
+/** HTTP 状态码 → 失败分类 */
+export const classifyLookupHttpStatus = (status: number): LookupFailureKind => {
+  if (status === 429) return "rate_limited";
+  if (status === 401 || status === 403) return "blocked";
+  if (status >= 500) return "server";
+  return "unknown";
+};
+
+/**
+ * 把 HTTP 失败翻译成用户能看懂的一句话。
+ * 重点是 Cloudflare 52x：aicu.cc 源站挂了时返回的是 522「Connection timed out」，
+ * 这不是用户数据的问题，也不值得重试。
+ */
+export const summarizeLookupHttpFailure = (status: number, body = ""): string => {
+  const match = body.match(/Error code\s*(\d{3})/i);
+  const code = match ? Number(match[1]) : status;
+  const cloudflare: Record<number, string> = {
+    520: "源站返回未知错误",
+    521: "源站拒绝连接",
+    522: "源站连接超时",
+    523: "源站不可达",
+    524: "源站响应超时",
+    525: "SSL 握手失败",
+    526: "SSL 证书无效",
+    530: "源站 DNS 解析失败",
+  };
+  if (cloudflare[code]) return `aicu.cc ${cloudflare[code]}（Cloudflare ${code}）`;
+  if (status === 429) return "aicu.cc 请求被限流（HTTP 429）";
+  if (status === 401 || status === 403) return `aicu.cc 拒绝访问（HTTP ${status}）`;
+  if (status >= 500) return `aicu.cc 服务异常（HTTP ${status}）`;
+  return `aicu.cc 返回 HTTP ${status}`;
+};
+
+/**
+ * 这个失败是否说明“再查下一个用户也没意义”。
+ * 超时/网络不可达/52x/限流/被拦截/响应不是 JSON，都直接停整批，避免 200 个人 × 10 秒。
+ */
+export const isServiceWideLookupFailure = (result: ThirdPartyLookupResult): boolean =>
+  !result.ok &&
+  (result.failureKind === "timeout" ||
+    result.failureKind === "network" ||
+    result.failureKind === "blocked" ||
+    result.failureKind === "rate_limited" ||
+    result.failureKind === "parse" ||
+    (typeof result.httpStatus === "number" && result.httpStatus >= 500));
+
+/** 失败分类 → 给人看的短文案 */
+export const describeLookupFailure = (kind?: LookupFailureKind): string => {
+  switch (kind) {
+    case "timeout":
+      return "请求超时";
+    case "network":
+      return "网络无法连接";
+    case "server":
+      return "第三方服务异常";
+    case "rate_limited":
+      return "查询被限流";
+    case "blocked":
+      return "请求被拦截";
+    case "parse":
+      return "响应格式异常";
+    default:
+      return "查询失败";
+  }
+};
+
+/** 服务状态是否仍在“不可用”冷却期内 */
+export const isThirdPartyServiceDown = (
+  status: ThirdPartyServiceStatus | null | undefined,
+  now: number = Date.now(),
+): boolean =>
+  Boolean(status && status.state === "down" && now - status.at < THIRD_PARTY_SERVICE_DOWN_TTL_MS);
 
 export interface FormerNameBatchResult {
   /** 关注总数 */
@@ -58,6 +159,12 @@ export interface FormerNameBatchResult {
   /** 请求失败的人数（不写 `thirdPartyQueriedAt`，下次还能重试） */
   failed: number;
   cancelled: boolean;
+  /** 本轮最后一次失败的原因分类（用于文案与健康判断） */
+  failureKind?: LookupFailureKind;
+  /** 是否因为服务级错误而提前暂停（页面据此用错误样式提示，而不是成功提示） */
+  serviceUnavailable?: boolean;
+  /** 服务级失败的具体原因，直接展示给用户 */
+  serviceReason?: string;
 }
 
 export type FormerNameLookupStatus = "running" | "completed" | "cancelled" | "failed";
@@ -74,6 +181,10 @@ export interface FormerNameLookupProgress {
   updatedAt: number;
   completedAt?: number;
   message?: string;
+  /** 最后一次失败的原因分类 */
+  failureKind?: LookupFailureKind;
+  /** 最近一次失败的具体原因（进度面板与暂停提示直接展示） */
+  lastError?: string;
 }
 
 /**
@@ -103,17 +214,17 @@ export const sanitizeFormerNames = (raw: unknown): string[] => {
  */
 export const parseUserMarkPayload = (payload: unknown): ThirdPartyLookupResult => {
   if (!payload || typeof payload !== "object") {
-    return { ok: false, names: [], message: "响应不是对象" };
+    return { ok: false, names: [], message: "响应不是对象", failureKind: "parse" };
   }
   const record = payload as Record<string, unknown>;
   const code = Number(record.code);
   if (!Number.isFinite(code) || code !== 0) {
     const message = typeof record.message === "string" && record.message ? record.message : `接口返回 code=${String(record.code)}`;
-    return { ok: false, names: [], message };
+    return { ok: false, names: [], message, failureKind: "unknown" };
   }
   const data = record.data;
   if (!data || typeof data !== "object") {
-    return { ok: false, names: [], message: "响应缺少 data" };
+    return { ok: false, names: [], message: "响应缺少 data", failureKind: "parse" };
   }
   // hname 缺失/不是数组时按「未收录」处理，而不是失败：
   // 接口对没有存档的账号也可能返回空对象。
@@ -144,7 +255,12 @@ export const pickFormerNameCandidates = (
   return pending.slice(0, Math.max(0, Math.floor(limit)));
 };
 
-/** 单次查询。永远不抛错：超时 / 网络错误 / 接口变更都归一成 `ok: false` */
+/**
+ * 单次查询。永远不抛错：超时 / 网络错误 / 接口变更都归一成 `ok: false`。
+ *
+ * 不做自动重试：aicu.cc 一旦整体宕机（Cloudflare 522），每条重试只会把
+ * 10 秒放大成 30 秒，对用户毫无帮助。失败原因会原样交给页面展示。
+ */
 export const fetchThirdPartyFormerNames = async (uid: number): Promise<ThirdPartyLookupResult> => {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), THIRD_PARTY_LOOKUP_TIMEOUT_MS);
@@ -153,19 +269,47 @@ export const fetchThirdPartyFormerNames = async (uid: number): Promise<ThirdPart
       method: "GET",
       signal: controller.signal,
     });
+    const text = await response.text().catch(() => "");
     if (!response.ok) {
-      return { ok: false, names: [], message: `HTTP ${response.status}` };
+      return {
+        ok: false,
+        names: [],
+        message: summarizeLookupHttpFailure(response.status, text),
+        failureKind: classifyLookupHttpStatus(response.status),
+        httpStatus: response.status,
+      };
     }
-    const payload = await response.json();
+    let payload: unknown;
+    try {
+      payload = JSON.parse(text);
+    } catch {
+      // 被网关/风控拦截时常见：返回 HTML 而不是 JSON
+      return {
+        ok: false,
+        names: [],
+        message: "aicu.cc 响应不是 JSON（可能被 Cloudflare 拦截）",
+        failureKind: "parse",
+        httpStatus: response.status,
+      };
+    }
     return parseUserMarkPayload(payload);
   } catch (error) {
-    const message =
-      error instanceof DOMException && error.name === "AbortError"
-        ? "查询超时"
-        : error instanceof Error
-          ? error.message
-          : String(error);
-    return { ok: false, names: [], message };
+    const name = typeof error === "object" && error ? (error as { name?: unknown }).name : undefined;
+    if (name === "AbortError") {
+      return {
+        ok: false,
+        names: [],
+        message: `aicu.cc ${Math.round(THIRD_PARTY_LOOKUP_TIMEOUT_MS / 1000)} 秒内无响应（请求超时）`,
+        failureKind: "timeout",
+      };
+    }
+    const raw = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      names: [],
+      message: `无法连接 aicu.cc（${raw}）`,
+      failureKind: "network",
+    };
   } finally {
     clearTimeout(timer);
   }

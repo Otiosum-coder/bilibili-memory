@@ -1445,8 +1445,8 @@ const WatchStatsSkeleton = () => (
       <div className="mt-3 h-[132px] animate-pulse rounded bg-gray-50 dark:bg-neutral-800/50" />
       <div className="mt-1 h-[9px] animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
     </div>
-    <div className="mt-4 grid gap-4 lg:grid-cols-2" aria-hidden="true">
-      <div className="min-h-[360px]">
+    <div className="mt-4 grid gap-4 lg:grid-cols-2 lg:items-start" aria-hidden="true">
+      <div>
         <div className="mb-2 h-6 w-48 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
         <div className="h-5 animate-pulse rounded bg-gray-50 dark:bg-neutral-800/50" />
         <div className="mt-0.5">
@@ -1458,7 +1458,7 @@ const WatchStatsSkeleton = () => (
           ))}
         </div>
       </div>
-      <div className="flex min-h-[360px] flex-col">
+      <div className="flex flex-col">
         <div className="h-5 w-20 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
         <div className="mt-1 h-4 w-4/5 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
         <div className="mt-3 space-y-2">
@@ -1469,7 +1469,7 @@ const WatchStatsSkeleton = () => (
             />
           ))}
         </div>
-        <div className="mt-auto h-12 animate-pulse rounded bg-gray-50 dark:bg-neutral-800/50" />
+        <div className="mt-3 h-12 animate-pulse rounded bg-gray-50 dark:bg-neutral-800/50" />
       </div>
     </div>
     <span className="sr-only">正在读取完整观看统计</span>
@@ -2498,8 +2498,8 @@ export const Dashboard = () => {
                 <HourSlotChart values={hourSlots} labels={hourAxisLabels} />
               </div>
 
-              <div className="mt-4 grid gap-4 lg:grid-cols-2">
-                <div className="min-h-[360px]">
+              <div className="mt-4 grid gap-4 lg:grid-cols-2 lg:items-start">
+                <div>
                   <div className="mb-2 flex flex-wrap items-center gap-2">
                     <p className="text-sm font-medium text-gray-700 dark:text-neutral-200">
                       最近在看的 UP 主
@@ -2586,7 +2586,7 @@ export const Dashboard = () => {
                   </ul>
                 </div>
 
-                <div className="flex h-full min-h-[360px] flex-col">
+                <div className="flex flex-col">
                   <p className="text-sm font-medium text-gray-700 dark:text-neutral-200">
                     观看报告
                   </p>
@@ -2625,7 +2625,7 @@ export const Dashboard = () => {
                     </div>
                   ) : null}
 
-                  <div className="mt-auto pt-3">
+                  <div className="mt-3 border-t border-gray-100 pt-3 dark:border-neutral-800">
                     {availableReportKinds.length === 0 ? (
                       <p className="mb-1.5 text-[11px] leading-relaxed text-gray-400 dark:text-neutral-500">
                         周报需满 {REQUIRED_COVERAGE_DAYS.week} 天、月报满{" "}

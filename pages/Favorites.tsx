@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import {
   clearFavResourcesByFolder,
+  countFavResourcesByFolder,
   deleteFavFolderWithResources,
   getFavFolders,
   getFavResources,
@@ -18,7 +19,19 @@ import {
 import {
   FAVORITE_FOLDER_SYNC_PROGRESS,
   ALL_FAVORITE_FOLDERS_SYNC_PROGRESS,
+  FAV_AUTO_SYNC_ATTEMPT_AT,
+  FAV_AUTO_SYNC_COOLDOWN_MS,
+  FAV_AUTO_SYNC_MAX_FOLDERS,
+  FAV_FULL_ATTEMPTED_COUNTS,
+  FAV_HIDDEN_GAP,
+  FAV_SYNCED_MEDIA_COUNTS,
 } from "../utils/constants";
+import {
+  findFoldersNeedingAutoSync,
+  findTargetsNeedingFullSync,
+  resolveMismatchBadge,
+  shouldAttemptAutoSync,
+} from "../utils/favoritesSyncState";
 import {
   Folder,
   Video,
@@ -47,7 +60,7 @@ import {
   PLACEHOLDER_COVER_PATH,
   sourceUrlFromAssetId,
 } from "../utils/imageUrl";
-import { getStorageValue } from "../utils/storage";
+import { getStorageValue, setStorageValue } from "../utils/storage";
 import { FAV_RECOVERY_PROGRESS } from "../utils/constants";
 import { formatInteractionDuration } from "../utils/interactionQuery";
 import { FavoriteFolderSyncModal } from "../components/FavoriteFolderSyncModal";
@@ -193,6 +206,18 @@ const recoveryProgressText = (progress: RecoveryProgressView | null): string => 
   return `已查询 ${progress.done}/${progress.total} 条，成功找回 ${progress.recovered} 条`;
 };
 
+interface AutoSyncTarget {
+  id: number;
+  title: string;
+  /** 触发时线上声明的数量，用来判断增量后是否补齐 */
+  mediaCount: number;
+}
+
+interface AutoSyncBatch {
+  phase: "incremental" | "full";
+  targets: AutoSyncTarget[];
+}
+
 export const Favorites = () => {
   const [searchParams] = useSearchParams();
   const [folders, setFolders] = useState<FavoriteFolder[]>([]);
@@ -213,6 +238,10 @@ export const Favorites = () => {
   const [isAllFoldersSyncOpen, setIsAllFoldersSyncOpen] = useState(false);
   const [clearTargetFolder, setClearTargetFolder] = useState<FavoriteFolder | null>(null);
   const [isClearingFolder, setIsClearingFolder] = useState(false);
+  /** 全量同步后仍补不齐的收藏夹结论：folderId -> { mediaCount, at } */
+  const [hiddenGapMap, setHiddenGapMap] = useState<
+    Record<string, { mediaCount: number; at: number }>
+  >({});
   const [isRecovering, setIsRecovering] = useState(false);
   /** 悬停失效卡片封面时展示的详情浮层 */
   const [hoverResource, setHoverResource] = useState<{
@@ -379,6 +408,9 @@ export const Favorites = () => {
   const [allSyncProgress, setAllSyncProgress] = useState<AllFavoriteFoldersSyncProgress | null>(
     null,
   );
+  /** 正在自动补同步的收藏夹（页面据此把角标换成「同步中…」） */
+  const [autoSyncTargetIds, setAutoSyncTargetIds] = useState<number[]>([]);
+  const autoSyncRef = useRef<AutoSyncBatch | null>(null);
   const pageSize = 50;
 
   const contentRef = useRef<HTMLDivElement>(null);
@@ -420,7 +452,11 @@ export const Favorites = () => {
         if (!response) throw new Error("未收到收藏夹目录刷新响应");
         if (!response.success) throw new Error(response.error || "刷新收藏夹目录失败");
 
-        await loadFolders();
+        const refreshed = await loadFolders();
+        if (refreshed) {
+          await loadHiddenGaps();
+          await maybeAutoSyncFolderGaps(refreshed);
+        }
       } catch (error) {
         console.error("从网络刷新收藏夹目录失败，继续使用本地数据", error);
       }
@@ -428,6 +464,34 @@ export const Favorites = () => {
 
     void initializeFolders();
   }, []);
+
+  useEffect(() => {
+    if (syncProgress?.status === "success" || allSyncProgress?.status === "success") {
+      void loadHiddenGaps();
+    }
+    if (!autoSyncRef.current) return;
+    if (allSyncProgress?.status === "success") {
+      const batch = autoSyncRef.current;
+      const touchedSelected =
+        selectedFolderId !== null && batch.targets.some((target) => target.id === selectedFolderId);
+      void (async () => {
+        await advanceAutoSync();
+        await loadFolders();
+        if (touchedSelected && selectedFolderId !== null) {
+          await loadResources(selectedFolderId, { resetSearch: false });
+        }
+      })();
+      return;
+    }
+    if (
+      allSyncProgress &&
+      (allSyncProgress.status === "error" ||
+        allSyncProgress.status === "paused" ||
+        allSyncProgress.status === "interrupted")
+    ) {
+      applyAutoSyncBatch(null);
+    }
+  }, [syncProgress?.status, allSyncProgress?.status, selectedFolderId]);
 
   useEffect(() => {
     if (folders.length === 0) {
@@ -522,11 +586,120 @@ export const Favorites = () => {
       // Sort by index
       const sortedList = list.sort((a, b) => (a.index || 0) - (b.index || 0));
       setFolders(sortedList);
-      return true;
+      return sortedList;
     } catch (error) {
       console.error("加载收藏夹失败", error);
-      return false;
+      return null;
     }
+  };
+
+  const loadHiddenGaps = async () => {
+    const gaps = await getStorageValue<Record<string, { mediaCount: number; at: number }>>(
+      FAV_HIDDEN_GAP,
+      {},
+    );
+    setHiddenGapMap(gaps ?? {});
+  };
+
+  const applyAutoSyncBatch = (batch: AutoSyncBatch | null) => {
+    autoSyncRef.current = batch;
+    setAutoSyncTargetIds(batch ? batch.targets.map((target) => target.id) : []);
+  };
+
+  /**
+   * 增量同步完成后重新核对：还没补齐的夹子自动补一次全量。
+   * 同一 media_count 只自动全量一次，避免隐藏条目的夹子每次打开都跑全量。
+   */
+  const advanceAutoSync = async () => {
+    const current = autoSyncRef.current;
+    if (!current) return;
+    if (current.phase === "full") {
+      applyAutoSyncBatch(null);
+      return;
+    }
+
+    const fullAttempted = await getStorageValue<Record<string, number>>(
+      FAV_FULL_ATTEMPTED_COUNTS,
+      {},
+    );
+    const localCounts: Record<number, number> = {};
+    for (const target of current.targets) {
+      localCounts[target.id] = await countFavResourcesByFolder(target.id);
+    }
+    const stillShortIds = findTargetsNeedingFullSync(current.targets, localCounts, fullAttempted);
+    if (stillShortIds.length === 0) {
+      applyAutoSyncBatch(null);
+      return;
+    }
+
+    const batch = current.targets
+      .filter((target) => stillShortIds.includes(target.id))
+      .slice(0, FAV_AUTO_SYNC_MAX_FOLDERS);
+    for (const target of batch) fullAttempted[String(target.id)] = target.mediaCount;
+    await setStorageValue(FAV_FULL_ATTEMPTED_COUNTS, fullAttempted);
+
+    applyAutoSyncBatch({ phase: "full", targets: batch });
+    console.info(
+      "增量未补齐，自动执行一次全量同步:",
+      batch.map((target) => target.id),
+    );
+    void browser.runtime
+      .sendMessage({
+        action: "syncAllFavoriteFolders",
+        folders: batch.map((target) => ({ id: target.id, title: target.title })),
+        isFullSync: true,
+      })
+      .catch((error) => console.warn("自动全量同步请求失败:", error));
+  };
+
+  /**
+   * 目录里的 media_count 是线上真实数量，本地条数只要比它少，就说明有内容没落地。
+   * 不等定时的收藏夹同步，打开页面时先补一次单夹增量；增量还补不齐的，等它结束后
+   * 自动再跑一次全量（见 advanceAutoSync）。冷却 + 单次最多 3 个夹，失败交给下次。
+   */
+  const maybeAutoSyncFolderGaps = async (list: FavoriteFolder[]) => {
+    if (list.length === 0) return;
+    if (syncProgress?.status === "syncing" || allSyncProgress?.status === "syncing") return;
+
+    const [syncedCounts, lastAttemptAt] = await Promise.all([
+      getStorageValue<Record<string, number>>(FAV_SYNCED_MEDIA_COUNTS, {}),
+      getStorageValue<number>(FAV_AUTO_SYNC_ATTEMPT_AT, 0),
+    ]);
+    if (
+      !shouldAttemptAutoSync({
+        now: Date.now(),
+        lastAttemptAt,
+        cooldownMs: FAV_AUTO_SYNC_COOLDOWN_MS,
+      })
+    ) {
+      return;
+    }
+
+    const localCounts: Record<number, number> = {};
+    for (const folder of list) {
+      localCounts[folder.id] = await countFavResourcesByFolder(folder.id);
+    }
+    const candidates = findFoldersNeedingAutoSync(list, localCounts, syncedCounts);
+    if (candidates.length === 0) return;
+
+    const targets = list
+      .filter((folder) => candidates.includes(folder.id))
+      .slice(0, FAV_AUTO_SYNC_MAX_FOLDERS)
+      .map((folder) => ({ id: folder.id, title: folder.title, mediaCount: folder.media_count }));
+
+    await setStorageValue(FAV_AUTO_SYNC_ATTEMPT_AT, Date.now());
+    applyAutoSyncBatch({ phase: "incremental", targets });
+    console.info(
+      "检测到收藏夹数量不一致，正在静默增量同步:",
+      targets.map((target) => target.id),
+    );
+    void browser.runtime
+      .sendMessage({
+        action: "syncAllFavoriteFolders",
+        folders: targets.map((target) => ({ id: target.id, title: target.title })),
+        isFullSync: false,
+      })
+      .catch((error) => console.warn("静默增量同步请求失败:", error));
   };
 
   const loadResources = async (
@@ -818,6 +991,13 @@ export const Favorites = () => {
   const startIndex = (currentPage - 1) * pageSize;
   const currentResources = filteredResources.slice(startIndex, startIndex + pageSize);
   const selectedFolder = folders.find((folder) => folder.id === selectedFolderId) ?? null;
+  const mismatchBadge = selectedFolder
+    ? resolveMismatchBadge({
+        mediaCount: selectedFolder.media_count,
+        localCount: resources.length,
+        hiddenGap: hiddenGapMap[String(selectedFolder.id)],
+      })
+    : "none";
   const isFavoriteSyncing =
     syncProgress?.status === "syncing" || allSyncProgress?.status === "syncing";
   const allSyncError =
@@ -1053,12 +1233,26 @@ export const Favorites = () => {
                   <span className="whitespace-nowrap rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
                     {filteredResources.length} 个内容
                   </span>
-                  {selectedFolder && selectedFolder.media_count > resources.length ? (
+                  {selectedFolder && autoSyncTargetIds.includes(selectedFolder.id) ? (
+                    <span
+                      className="whitespace-nowrap rounded-full bg-blue-50 px-2 py-1 text-[11px] font-normal text-blue-600 animate-pulse dark:bg-blue-500/10 dark:text-blue-400"
+                      title="已检测到线上数量更多，正在自动补齐这个收藏夹"
+                    >
+                      同步中…
+                    </span>
+                  ) : mismatchBadge === "hidden" ? (
+                    <span
+                      className="whitespace-nowrap rounded-full bg-gray-100 px-2 py-1 text-[11px] font-normal text-gray-500 dark:bg-neutral-800 dark:text-neutral-400"
+                      title={`在线收藏夹共 ${selectedFolder?.media_count} 条，本地已有 ${resources.length} 条；已执行过全量同步，剩余差额来自 B站 侧的隐藏/私密收藏，接口无法取回`}
+                    >
+                      在线 {selectedFolder?.media_count} 条 · 含隐藏条目
+                    </span>
+                  ) : mismatchBadge === "pending" ? (
                     <span
                       className="whitespace-nowrap rounded-full bg-amber-50 px-2 py-1 text-[11px] font-normal text-amber-600 dark:bg-amber-500/10 dark:text-amber-400"
-                      title={`在线收藏夹共 ${selectedFolder.media_count} 条，本地已有 ${resources.length} 条；执行一次全量同步会尝试补全被隐藏/漏掉的条目`}
+                      title={`在线收藏夹共 ${selectedFolder?.media_count} 条，本地已有 ${resources.length} 条；打开收藏夹时会自动补一次增量同步，也可手动执行全量同步尝试补全被隐藏/漏掉的条目`}
                     >
-                      在线 {selectedFolder.media_count} 条
+                      在线 {selectedFolder?.media_count} 条
                     </span>
                   ) : null}
                 </h1>

@@ -2931,6 +2931,13 @@ export const getAllFavFolders = async (): Promise<FavoriteFolder[]> => {
   });
 };
 
+/** 只数单个收藏夹的资源条数（走 folder_id 索引，不读整表） */
+export const countFavResourcesByFolder = async (folderId: number): Promise<number> => {
+  const db = await openDB();
+  const tx = db.transaction("favResources", "readonly");
+  return await requestResult(tx.objectStore("favResources").index("folder_id").count(folderId));
+};
+
 /** 只数收藏资源条数，首屏 KPI 不需要把 1300+ 条完整记录读进内存 */
 export const countFavResources = async (): Promise<number> => {
   const db = await openDB();

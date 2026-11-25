@@ -12,6 +12,27 @@ export const FAV_SYNC_INTERVAL = "favSyncInterval"; // 单位：分钟，默认 
 export const FAV_SYNC_TIME_REMAIN = "favSyncTimeRemain"; // 单位：分钟
 export const FAVORITE_FOLDER_SYNC_PROGRESS = "favoriteFolderSyncProgress";
 export const ALL_FAVORITE_FOLDERS_SYNC_PROGRESS = "allFavoriteFoldersSyncProgress";
+/**
+ * 每个收藏夹"上次同步时的 media_count"（folderId -> count）。
+ * 页面据此判断线上数量是否增长，从而触发一次静默增量补全。
+ */
+export const FAV_SYNCED_MEDIA_COUNTS = "favSyncedMediaCounts";
+/**
+ * 全量同步后仍补不齐的收藏夹（folderId -> { mediaCount, at }）。
+ * 用于把"在线 N 条"角标转灰，说明缺失的是 B站 侧隐藏条目而不是本地漏抓。
+ */
+export const FAV_HIDDEN_GAP = "favHiddenGap";
+/** 最近一次静默增量同步的发起时间，用于全局冷却，避免每次进页面都触发 */
+export const FAV_AUTO_SYNC_ATTEMPT_AT = "favAutoSyncAttemptAt";
+/** 静默增量同步的全局冷却时间（30 分钟） */
+export const FAV_AUTO_SYNC_COOLDOWN_MS = 30 * 60 * 1000;
+/** 单次静默增量最多补几个收藏夹，避免首次打开时同时拉起过多后台同步 */
+export const FAV_AUTO_SYNC_MAX_FOLDERS = 3;
+/**
+ * 已经为哪个 media_count 自动跑过全量（folderId -> count）。
+ * 增量补不齐时自动全量一次，同一数量不再重复跑，线上再增长才重新尝试。
+ */
+export const FAV_FULL_ATTEMPTED_COUNTS = "favFullAttemptedCounts";
 
 export const HIDE_USER_INFO = "hideUserInfo";
 export const HIDDEN_MENUS = "hiddenMenus"; // Array of hidden titles
@@ -89,6 +110,8 @@ export const THIRD_PARTY_NAME_LOOKUP_PROGRESS = "thirdPartyNameLookupProgress";
 export const THIRD_PARTY_NAME_LOOKUP_PROMPTED = "thirdPartyNameLookupPrompted";
 /** 是否已阅读并同意「会把关注用户的 UID 发送到 aicu.cc」 */
 export const THIRD_PARTY_NAME_LOOKUP_CONSENT = "thirdPartyNameLookupConsent";
+/** 第三方查询服务健康状态：连续服务型错误后写入，页面据此显示“服务暂不可用”并暂缓重试 */
+export const THIRD_PARTY_SERVICE_STATUS = "thirdPartyServiceStatus";
 
 // 图片字节归档（头像 / 收藏封面）。字节只存本地，不进 WebDAV 与本地目录备份
 export const FOLLOWING_AVATAR_ARCHIVE_PROGRESS = "followingAvatarArchiveProgress";
@@ -220,6 +243,18 @@ export const DELETED_HISTORY_IDS = "deletedHistoryIds";
 export const THEME_MODE = "themeMode";
 
 export const UPDATE_HISTORY = [
+  {
+    date: "2026-11-25",
+    version: "0.5.5",
+    changes: [
+      "收藏夹：打开页面时如果发现 B 站侧数量比本地多且夹内有未同步内容，会按需静默补跑一次单夹增量同步；带冷却与失败不重试，同步中或限流时自动跳过",
+      "收藏夹：全量同步仍然补不齐时，数量角标改为灰色并标注「含隐藏条目」，不再用琥珀色反复提示同步",
+      "首次使用：修复欢迎页首次同步收藏夹没有带上收藏夹列表和同步方式、导致同步被拒绝的问题",
+      "总览：图型按左右两个位置分别记忆，7 / 30 / 90 天切到近一年时折线图不再跳回柱状图，近一年右侧保持热力或柱状选择",
+      "关注列表：曾用名查询单次超时缩短到 10 秒，失败时显示 Cloudflare / 网络 / 限流等具体原因；aicu.cc 服务级故障会立即暂停整批并给出提示和重试入口，不再让每个人逐个等超时",
+      "总览：修复「最近在看的 UP 主」和「观看报告」两栏内部的大块空白，加载骨架同步调整",
+    ],
+  },
   {
     date: "2026-11-22",
     version: "0.5.4",

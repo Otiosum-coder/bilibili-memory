@@ -11,15 +11,20 @@ import {
   THIRD_PARTY_NAME_LOOKUP_ENABLED,
   THIRD_PARTY_NAME_LOOKUP_PROGRESS,
   THIRD_PARTY_NAME_LOOKUP_PROMPTED,
+  THIRD_PARTY_SERVICE_STATUS,
 } from "../utils/constants";
 import { getAllFollowing, patchFollowingItems } from "../utils/db";
 import {
+  describeLookupFailure,
   fetchThirdPartyFormerNames,
   isSuspiciousFormerNameTarget,
+  isThirdPartyServiceDown,
   THIRD_PARTY_LOOKUP_BATCH_LIMIT,
   THIRD_PARTY_LOOKUP_INTERVAL_MS,
   THIRD_PARTY_LOOKUP_STALE_MS,
+  THIRD_PARTY_SERVICE_DOWN_TTL_MS,
   type FormerNameLookupProgress,
+  type ThirdPartyServiceStatus,
 } from "../utils/thirdPartyNameLookup";
 import {
   FOLLOWING_STATUS_LABEL,
@@ -32,7 +37,7 @@ import {
   type FollowingFilter,
   type FollowingSort,
 } from "../utils/followingQuery";
-import { getStorageValue, setStorageValue } from "../utils/storage";
+import { getStorageValue, removeStorageValue, setStorageValue } from "../utils/storage";
 import type { FollowingItem } from "../utils/types";
 import type { FollowingSyncProgress } from "../utils/followingSync";
 
@@ -303,6 +308,8 @@ export const Following = () => {
   const [lookupPrompted, setLookupPrompted] = useState(true);
   const [lookupRunning, setLookupRunning] = useState(false);
   const [lookupProgress, setLookupProgress] = useState<FormerNameLookupProgress | null>(null);
+  const [serviceStatus, setServiceStatus] = useState<ThirdPartyServiceStatus | null>(null);
+  const serviceDown = isThirdPartyServiceDown(serviceStatus);
   /** 卡片级单查的 loading：同一时间只允许点一个 */
   const [lookupBusyMid, setLookupBusyMid] = useState<number | null>(null);
   /** 本页发起的批量任务：由 sendMessage 的返回负责收尾，轮询不重复弹 toast */
@@ -337,15 +344,17 @@ export const Following = () => {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const [enabled, prompted, storedProgress] = await Promise.all([
+      const [enabled, prompted, storedProgress, storedServiceStatus] = await Promise.all([
         getStorageValue(THIRD_PARTY_NAME_LOOKUP_ENABLED, DEFAULT_THIRD_PARTY_NAME_LOOKUP_ENABLED),
         getStorageValue(THIRD_PARTY_NAME_LOOKUP_PROMPTED, false),
         getStorageValue<FormerNameLookupProgress | null>(THIRD_PARTY_NAME_LOOKUP_PROGRESS, null),
+        getStorageValue<ThirdPartyServiceStatus | null>(THIRD_PARTY_SERVICE_STATUS, null),
       ]);
 
       if (cancelled) return;
       setLookupEnabled(Boolean(enabled));
       setLookupPrompted(Boolean(prompted));
+      setServiceStatus(storedServiceStatus ?? null);
       if (storedProgress?.status === "running") {
         if (isStaleLookupProgress(storedProgress)) {
           // 后台 Service Worker 可能已经被浏览器休眠：任务没了，进度还停在 running。
@@ -411,6 +420,13 @@ export const Following = () => {
         return;
       }
       setLookupProgress(stored);
+      if (stored.status === "failed") {
+        const status = await getStorageValue<ThirdPartyServiceStatus | null>(
+          THIRD_PARTY_SERVICE_STATUS,
+          null,
+        );
+        if (active) setServiceStatus(status ?? null);
+      }
       if (stored.status === "running") {
         if (isStaleLookupProgress(stored)) {
           active = false;
@@ -435,11 +451,16 @@ export const Following = () => {
       await load();
       if (lookupStartedHereRef.current) return; // 本页发起的任务由 sendMessage 返回收尾
       if (stored.status === "completed") {
-        toast.success(`曾用名查询完成：${stored.done} 人，${stored.found} 人有曾用名`);
+        const notFound = Math.max(0, stored.done - stored.found - stored.failed);
+        toast.success(
+          `曾用名查询完成：${stored.done} 人，${stored.found} 人有曾用名` +
+            (notFound > 0 ? `，${notFound} 人未收录` : "") +
+            (stored.failed > 0 ? `，${stored.failed} 人查询异常` : ""),
+        );
       } else if (stored.status === "cancelled") {
         toast("已停止曾用名查询");
       } else if (stored.status === "failed") {
-        toast.error(`曾用名查询中断：${stored.message ?? "接口异常"}`);
+        toast.error(`曾用名查询已暂停：${stored.message ?? "第三方服务异常"}`);
       }
     };
     void tick();
@@ -510,6 +531,10 @@ export const Following = () => {
       toast("查询正在进行中，请稍候");
       return;
     }
+    if (serviceDown) {
+      toast("第三方查询服务暂时不可用，请稍后重试或点上方「仍要重试」");
+      return;
+    }
     // 关注同步会整体重写 following 记录，和批量查询并发可能互相覆盖，先避开
     if (syncing) {
       toast("关注列表正在同步，请同步完成后再查询");
@@ -541,7 +566,11 @@ export const Following = () => {
         mids: pendingLookupMids,
       });
       if (!response?.success) throw new Error(response?.error || "曾用名查询失败");
-      toast.success(response.message ?? "曾用名查询完成");
+      if (response.serviceUnavailable) {
+        toast.error(response.message ?? "第三方查询服务暂时不可用，已暂停");
+      } else {
+        toast.success(response.message ?? "曾用名查询完成");
+      }
       await load();
     } catch (error) {
       const message = error instanceof Error ? error.message : "曾用名查询失败";
@@ -586,7 +615,22 @@ export const Following = () => {
         setLookupRunning(false);
       }
     }
-  }, [dismissLookupPrompt, load, lookupRunning, pendingLookupCount, pendingLookupMids, syncing]);
+  }, [
+    dismissLookupPrompt,
+    load,
+    lookupRunning,
+    pendingLookupCount,
+    pendingLookupMids,
+    serviceDown,
+    syncing,
+  ]);
+
+  /** 用户坚持要重试：清掉服务暂停标记，让按钮恢复可用 */
+  const handleServiceRetry = useCallback(async () => {
+    setServiceStatus(null);
+    await removeStorageValue(THIRD_PARTY_SERVICE_STATUS).catch(() => undefined);
+    toast("已解除服务暂停，可以重新查询");
+  }, []);
 
   const cancelLookupBatch = useCallback(async () => {
     try {
@@ -604,7 +648,10 @@ export const Following = () => {
       setLookupBusyMid(item.mid);
       try {
         const result = await fetchThirdPartyFormerNames(item.mid);
-        if (!result.ok) throw new Error(result.message ?? "查询失败");
+        if (!result.ok) {
+          toast.error(result.message ?? "第三方查询服务暂不可用，稍后重试");
+          return;
+        }
         const queriedAt = Date.now();
         await patchFollowingItems([item.mid], {
           thirdPartyNames: result.names,
@@ -666,6 +713,17 @@ export const Following = () => {
     lookupProgress && lookupProgress.total > 0
       ? Math.min(100, Math.round((lookupProgress.done / lookupProgress.total) * 100))
       : 0;
+  const lookupNotFound = lookupProgress
+    ? Math.max(0, lookupProgress.done - lookupProgress.found - lookupProgress.failed)
+    : 0;
+  const serviceRetryMinutes = serviceStatus
+    ? Math.max(
+        1,
+        Math.ceil(
+          (THIRD_PARTY_SERVICE_DOWN_TTL_MS - (Date.now() - serviceStatus.at)) / 60_000,
+        ),
+      )
+    : null;
   const lookupRemainingMinutes = lookupProgress
     ? Math.max(
         0,
@@ -832,8 +890,12 @@ export const Following = () => {
                     type="button"
                     data-tour="following-lookup"
                     onClick={() => void startLookupBatch()}
-                    disabled={pendingLookupCount === 0 || syncing}
-                    title="把关注用户的 UID 发送到第三方站点 aicu.cc 查询曾用名；逐条限速，可随时停止"
+                    disabled={pendingLookupCount === 0 || syncing || serviceDown}
+                    title={
+                      serviceDown
+                        ? "第三方查询服务暂时不可用，稍后可重试"
+                        : "把关注用户的 UID 发送到第三方站点 aicu.cc 查询曾用名；逐条限速，可随时停止"
+                    }
                     className="inline-flex items-center gap-1.5 rounded-full border border-pink-300 bg-pink-50 px-3.5 py-1.5 text-sm font-medium text-pink-600 transition-colors hover:bg-pink-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-pink-500/40 dark:bg-pink-500/10 dark:text-pink-300 dark:hover:bg-pink-500/20"
                   >
                     <Wand2 className="h-3.5 w-3.5" />
@@ -858,6 +920,26 @@ export const Following = () => {
             批量查询进度。和收藏夹恢复保持一致：进度条 + 统计文案 + 停止按钮，
             而不是只在工具栏按钮里塞一个数字。离开页面再回来也能从 storage 恢复。
           */}
+          {serviceDown && !lookupRunning ? (
+            <div className="mb-5 flex flex-col justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 md:flex-row md:items-center dark:border-amber-500/30 dark:bg-amber-500/10">
+              <div className="text-sm text-amber-800 dark:text-amber-200">
+                <p className="font-medium">aicu.cc 查询暂时不可用</p>
+                <p className="mt-1 text-xs leading-relaxed text-amber-700 dark:text-amber-300">
+                  具体原因：{serviceStatus?.reason ?? describeLookupFailure(serviceStatus?.failureKind)}。
+                  已查到的结果都已保留；系统已暂停自动重试，约 {serviceRetryMinutes} 分钟后可再试。
+                  这是第三方站点的问题，与你的关注数据无关。
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleServiceRetry()}
+                className="shrink-0 rounded-full border border-amber-300 bg-white px-3 py-1 text-xs font-medium text-amber-700 transition-colors hover:bg-amber-100 dark:border-amber-500/40 dark:bg-transparent dark:text-amber-200 dark:hover:bg-amber-500/20"
+              >
+                仍要重试
+              </button>
+            </div>
+          ) : null}
+
           {lookupRunning ? (
             <div className="mb-5 rounded-xl border border-pink-200 bg-white p-4 dark:border-pink-500/30 dark:bg-neutral-900">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -880,16 +962,23 @@ export const Following = () => {
               </div>
               <p className="mt-2 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">
                 {lookupProgress
-                  ? `已查询 ${lookupProgress.done}/${lookupProgress.total} 条 · ${lookupProgress.found} 人有曾用名 · ${lookupProgress.failed} 人失败${
-                      lookupRemainingMinutes !== null
-                        ? ` · 剩余约 ${lookupRemainingMinutes} 分钟`
-                        : ""
-                    }`
+                  ? `已查询 ${lookupProgress.done}/${lookupProgress.total} 条 · ${lookupProgress.found} 人有曾用名` +
+                    (lookupNotFound > 0 ? ` · ${lookupNotFound} 人未收录` : "") +
+                    (lookupProgress.failed > 0 ? ` · ${lookupProgress.failed} 人查询异常` : "") +
+                    (lookupRemainingMinutes !== null
+                      ? ` · 剩余约 ${lookupRemainingMinutes} 分钟`
+                      : "")
                   : "正在准备…"}
               </p>
               <p className="mt-1 text-[11px] leading-relaxed text-gray-400 dark:text-neutral-500">
                 本轮上限 200 人，逐条 1.5 秒；已查完的结果会立即保存，中途停止不会丢。
+                aicu.cc 无响应或返回服务错误时会立即暂停，并显示具体原因。
               </p>
+              {lookupProgress?.lastError ? (
+                <p className="mt-1 text-[11px] leading-relaxed text-amber-600 dark:text-amber-400">
+                  最近错误：{lookupProgress.lastError}
+                </p>
+              ) : null}
             </div>
           ) : null}
 

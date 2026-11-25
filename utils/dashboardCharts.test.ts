@@ -14,8 +14,8 @@ describe("趋势图表规则", () => {
       expect(getTrendChartForRange(days, "line")).toBe("line");
     });
 
-    it(days + " 天不支持热力图时回退到柱状图", () => {
-      expect(getTrendChartForRange(days, "heatmap")).toBe("bar");
+    it(days + " 天选过热力图时落到右侧折线（同一右槽）", () => {
+      expect(getTrendChartForRange(days, "heatmap")).toBe("line");
     });
 
     it(days + " 天只可按柱状、折线顺序切换", () => {
@@ -34,8 +34,13 @@ describe("趋势图表规则", () => {
     expect(getTrendChartForRange(365, "heatmap")).toBe("heatmap");
   });
 
-  it("365 天不支持折线图时回退到柱状图", () => {
-    expect(getTrendChartForRange(365, "line")).toBe("bar");
+  it("365 天选过折线时落到右侧热力（同一右槽），不跳回左侧柱状", () => {
+    expect(getTrendChartForRange(365, "line")).toBe("heatmap");
+  });
+
+  it("跨范围切换保持左右槽位：左柱状、右折线/热力", () => {
+    expect(getTrendChartForRange(7, getTrendChartForRange(365, "heatmap"))).toBe("line");
+    expect(getTrendChartForRange(365, getTrendChartForRange(30, "line"))).toBe("heatmap");
   });
 
   it("365 天只可按柱状、热力顺序切换", () => {

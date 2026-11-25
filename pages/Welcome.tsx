@@ -26,6 +26,7 @@ import {
 } from "../utils/constants";
 import { getStorageValue } from "../utils/storage";
 import {
+  getAllFavFolders,
   getAllFavResources,
   getAllFollowing,
   getAllInteractions,
@@ -246,19 +247,38 @@ const Welcome = () => {
       items.map((item) => (item.state === "done" ? item : { ...item, state: "running" })),
     );
 
-    const requests = [
-      { action: "syncHistory", isFullSync: true },
-      { action: "syncAllFavoriteFolders" },
-      { action: "syncFollowing" },
-      { action: "syncInteractions" },
-    ];
+    void (async () => {
+      // 后台的 syncAllFavoriteFolders 要求显式带上 folders 与 isFullSync，
+      // 否则首次向导里的收藏夹同步会被直接拒绝（只剩一条 console warning）。
+      let favoriteFolders: { id: number; title: string }[] = [];
+      try {
+        favoriteFolders = (await getAllFavFolders()).map((folder) => ({
+          id: folder.id,
+          title: folder.title,
+        }));
+      } catch (error) {
+        console.warn("首次同步读取收藏夹目录失败:", error);
+      }
 
-    for (const request of requests) {
-      void browser.runtime.sendMessage(request).catch((error) => {
-        console.warn("首次同步请求失败:", request.action, error);
-      });
-    }
-    void loadSyncStatus();
+      const requests: Record<string, unknown>[] = [
+        { action: "syncHistory", isFullSync: true },
+      ];
+      if (favoriteFolders.length > 0) {
+        requests.push({
+          action: "syncAllFavoriteFolders",
+          folders: favoriteFolders,
+          isFullSync: true,
+        });
+      }
+      requests.push({ action: "syncFollowing" }, { action: "syncInteractions" });
+
+      for (const request of requests) {
+        void browser.runtime.sendMessage(request).catch((error) => {
+          console.warn("首次同步请求失败:", request.action, error);
+        });
+      }
+      void loadSyncStatus();
+    })();
   }, [loadSyncStatus]);
 
   const goNext = () => {
