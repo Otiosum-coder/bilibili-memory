@@ -11,7 +11,6 @@ import {
   LOCAL_HISTORY_BACKUP_ENABLED,
   LOCAL_HISTORY_BACKUP_INTERVAL_HOURS,
   LOCAL_HISTORY_BACKUP_ITEMS,
-  LOCAL_HISTORY_BACKUP_LAST_ATTEMPT_AT,
   LOCAL_HISTORY_BACKUP_LAST_CLEANUP_WARNING,
   LOCAL_HISTORY_BACKUP_LAST_ERROR,
   LOCAL_HISTORY_BACKUP_LAST_FILE_NAME,
@@ -58,7 +57,6 @@ export const LocalHistoryBackupPanel = () => {
   );
   const [directoryName, setDirectoryName] = useState("");
   const [directoryConfigured, setDirectoryConfigured] = useState(false);
-  const [lastAttemptAt, setLastAttemptAt] = useState(0);
   const [lastSuccessAt, setLastSuccessAt] = useState(0);
   const [lastFileName, setLastFileName] = useState("");
   const [lastRecordCount, setLastRecordCount] = useState(0);
@@ -75,12 +73,12 @@ export const LocalHistoryBackupPanel = () => {
       storedInterval,
       storedRetention,
       storedDirectoryName,
-      storedLastAttempt,
       storedLastSuccess,
       storedLastFile,
       storedRecordCount,
       storedError,
       storedCleanupWarning,
+      storedNeedsPermission,
     ] = await Promise.all([
       getStorageValue(LOCAL_HISTORY_BACKUP_ENABLED, false),
       getStorageValue<BackupItems>(LOCAL_HISTORY_BACKUP_ITEMS, DEFAULT_LOCAL_HISTORY_BACKUP_ITEMS),
@@ -93,12 +91,12 @@ export const LocalHistoryBackupPanel = () => {
         DEFAULT_LOCAL_HISTORY_BACKUP_RETENTION_COUNT,
       ),
       getStorageValue(LOCAL_HISTORY_BACKUP_DIRECTORY_NAME, ""),
-      getStorageValue(LOCAL_HISTORY_BACKUP_LAST_ATTEMPT_AT, 0),
       getStorageValue(LOCAL_HISTORY_BACKUP_LAST_SUCCESS_AT, 0),
       getStorageValue(LOCAL_HISTORY_BACKUP_LAST_FILE_NAME, ""),
       getStorageValue(LOCAL_HISTORY_BACKUP_LAST_RECORD_COUNT, 0),
       getStorageValue(LOCAL_HISTORY_BACKUP_LAST_ERROR, ""),
       getStorageValue(LOCAL_HISTORY_BACKUP_LAST_CLEANUP_WARNING, ""),
+      getStorageValue(LOCAL_HISTORY_BACKUP_NEEDS_PERMISSION, false),
     ]);
 
     setEnabled(Boolean(storedEnabled));
@@ -106,22 +104,19 @@ export const LocalHistoryBackupPanel = () => {
     setIntervalHours(Number(storedInterval));
     setRetentionCount(Number(storedRetention));
     setDirectoryName(String(storedDirectoryName));
-    setLastAttemptAt(Number(storedLastAttempt));
     setLastSuccessAt(Number(storedLastSuccess));
     setLastFileName(String(storedLastFile));
     setLastRecordCount(Number(storedRecordCount));
     setLastError(String(storedError));
     setCleanupWarning(String(storedCleanupWarning));
+    setNeedsPermission(Boolean(storedNeedsPermission));
 
     try {
       const handle = await getLocalBackupDirectoryHandle();
       setDirectoryConfigured(Boolean(handle));
       if (!handle) {
         setNeedsPermission(false);
-        return;
       }
-      const permission = await handle.queryPermission({ mode: "readwrite" });
-      setNeedsPermission(permission !== "granted");
     } catch (error) {
       setDirectoryConfigured(false);
       setLastError(error instanceof Error ? error.message : "读取备份目录失败");
@@ -151,12 +146,19 @@ export const LocalHistoryBackupPanel = () => {
     const handle = await getLocalBackupDirectoryHandle();
     if (!handle) throw new Error("请先选择备份目录");
 
-    let permission = await handle.queryPermission({ mode: "readwrite" });
-    if (permission !== "granted")
-      permission = await handle.requestPermission({ mode: "readwrite" });
-    if (permission !== "granted") throw new Error("没有获得备份目录读写权限");
+    try {
+      await validateLocalBackupDirectory(handle);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "备份目录不可写";
+      await setStorageValues({
+        [LOCAL_HISTORY_BACKUP_NEEDS_PERMISSION]: true,
+        [LOCAL_HISTORY_BACKUP_LAST_ERROR]: message,
+      });
+      setNeedsPermission(true);
+      setLastError(message);
+      throw error;
+    }
 
-    await validateLocalBackupDirectory(handle);
     await setStorageValues({
       [LOCAL_HISTORY_BACKUP_NEEDS_PERMISSION]: false,
       [LOCAL_HISTORY_BACKUP_LAST_ERROR]: "",
@@ -316,8 +318,8 @@ export const LocalHistoryBackupPanel = () => {
                 {directoryConfigured && needsPermission && (
                   <button
                     type="button"
-                    onClick={() => void ensurePermission().then(() => loadSettings())}
-                    disabled={isRunning}
+                    onClick={() => void selectDirectory()}
+                    disabled={isRunning || isSelectingDirectory}
                     className="min-h-9 rounded-lg border border-amber-300 px-3 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-500/30 dark:text-amber-300 dark:hover:bg-amber-500/10 dark:focus-visible:ring-offset-neutral-800"
                   >
                     重新授权
@@ -452,14 +454,8 @@ export const LocalHistoryBackupPanel = () => {
               )}
               {lastSuccessAt > 0 && backupItems.history && (
                 <div className="flex justify-between gap-3">
-                  <dt>观看次数</dt>
-                  <dd className="tabular-nums">{lastRecordCount.toLocaleString()} 次</dd>
-                </div>
-              )}
-              {!lastSuccessAt && lastAttemptAt > 0 && (
-                <div className="flex justify-between gap-3">
-                  <dt>最近尝试</dt>
-                  <dd className="tabular-nums">{new Date(lastAttemptAt).toLocaleString()}</dd>
+                  <dt>记录数量</dt>
+                  <dd className="tabular-nums">{lastRecordCount.toLocaleString()} 条</dd>
                 </div>
               )}
             </dl>

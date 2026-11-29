@@ -151,6 +151,46 @@ const toErrorMessage = (error: unknown): string => {
   return error instanceof Error ? error.message : "未知错误";
 };
 
+const isPermissionError = (error: unknown): boolean => {
+  if (typeof DOMException !== "undefined" && error instanceof DOMException) {
+    return error.name === "NotAllowedError" || error.name === "SecurityError";
+  }
+  const message = toErrorMessage(error);
+  return message.includes("权限") || message.includes("Permission");
+};
+
+const LOCAL_BACKUP_HANDLE_TIMEOUT_MS = 15_000;
+const LOCAL_BACKUP_READ_TIMEOUT_MS = 180_000;
+const LOCAL_BACKUP_WRITE_TIMEOUT_MS = 180_000;
+const LOCAL_BACKUP_CLEANUP_TIMEOUT_MS = 60_000;
+
+class LocalBackupTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LocalBackupTimeoutError";
+  }
+}
+
+const isTimeoutError = (error: unknown): error is LocalBackupTimeoutError => {
+  return error instanceof LocalBackupTimeoutError;
+};
+
+const withTimeout = <T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> => {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new LocalBackupTimeoutError(message)), timeoutMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+};
+
 const updateFailureState = async (
   errorCode: LocalHistoryBackupErrorCode,
   error: string,
@@ -286,28 +326,40 @@ export const buildHistoryBackupJson = async (
 export const validateLocalBackupDirectory = async (
   directoryHandle: FileSystemDirectoryHandle,
 ): Promise<void> => {
-  const permission = await directoryHandle.queryPermission({ mode: "readwrite" });
-  if (permission !== "granted") {
-    throw new Error("没有获得目录读写权限");
-  }
-
   const testFileName = `bilibili-history-backup-access-test-${Date.now()}.tmp`;
-  const fileHandle = await directoryHandle.getFileHandle(testFileName, { create: true });
-  const writable = await fileHandle.createWritable();
   try {
-    await writable.write("Bilibili history backup access test");
-    await writable.close();
+    await withTimeout(
+      (async () => {
+        const fileHandle = await directoryHandle.getFileHandle(testFileName, { create: true });
+        const writable = await fileHandle.createWritable();
+        try {
+          await writable.write("Bilibili history backup access test");
+          await writable.close();
+        } catch (error) {
+          try {
+            await writable.abort();
+          } catch {
+            // 保留原始写入错误。
+          }
+          throw error;
+        }
+      })(),
+      LOCAL_BACKUP_HANDLE_TIMEOUT_MS,
+      "检查备份目录写入超时",
+    );
   } catch (error) {
-    try {
-      await writable.abort();
-    } catch {
-      // 保留原始写入错误。
+    if (isPermissionError(error)) {
+      throw new Error("没有获得备份目录读写权限，请重新选择目录");
     }
     throw error;
   }
 
   try {
-    await directoryHandle.removeEntry(testFileName);
+    await withTimeout(
+      directoryHandle.removeEntry(testFileName),
+      LOCAL_BACKUP_HANDLE_TIMEOUT_MS,
+      "删除备份目录测试文件超时",
+    );
   } catch (error) {
     throw new Error(`目录可写，但无法删除测试文件：${toErrorMessage(error)}`);
   }
@@ -333,26 +385,32 @@ export const runLocalHistoryBackup = async (
 
   let directoryHandle: FileSystemDirectoryHandle | null;
   try {
-    directoryHandle = await getLocalBackupDirectoryHandle();
+    directoryHandle = await withTimeout(
+      getLocalBackupDirectoryHandle(),
+      LOCAL_BACKUP_HANDLE_TIMEOUT_MS,
+      "读取备份目录超时",
+    );
   } catch (error) {
-    return updateFailureState("NO_DIRECTORY", `读取备份目录失败：${toErrorMessage(error)}`);
+    return updateFailureState(
+      isTimeoutError(error) ? "TIMEOUT" : "NO_DIRECTORY",
+      `读取备份目录失败：${toErrorMessage(error)}`,
+    );
   }
   if (!directoryHandle) {
     return updateFailureState("NO_DIRECTORY", "尚未选择备份目录");
   }
 
-  let permission: PermissionState;
   try {
-    permission = await directoryHandle.queryPermission({ mode: "readwrite" });
+    await validateLocalBackupDirectory(directoryHandle);
   } catch (error) {
+    const permissionProblem = isPermissionError(error);
     return updateFailureState(
-      "PERMISSION_REQUIRED",
-      `无法检查备份目录权限：${toErrorMessage(error)}`,
-      true,
+      isTimeoutError(error) ? "TIMEOUT" : permissionProblem ? "PERMISSION_REQUIRED" : "WRITE_FAILED",
+      permissionProblem
+        ? "备份目录不可写，请重新选择或授权备份目录"
+        : `检查备份目录写入失败：${toErrorMessage(error)}`,
+      permissionProblem,
     );
-  }
-  if (permission !== "granted") {
-    return updateFailureState("PERMISSION_REQUIRED", "备份目录需要重新授权", true);
   }
 
   let backupData: Awaited<ReturnType<typeof buildHistoryBackupJson>>;
@@ -365,9 +423,16 @@ export const runLocalHistoryBackup = async (
     if (!Object.values(selectedItems).some(Boolean)) {
       return updateFailureState("READ_FAILED", "请至少选择一项要备份的数据");
     }
-    backupData = await buildHistoryBackupJson(selectedItems);
+    backupData = await withTimeout(
+      buildHistoryBackupJson(selectedItems),
+      LOCAL_BACKUP_READ_TIMEOUT_MS,
+      "读取备份数据超时",
+    );
   } catch (error) {
-    return updateFailureState("READ_FAILED", `读取备份数据失败：${toErrorMessage(error)}`);
+    return updateFailureState(
+      isTimeoutError(error) ? "TIMEOUT" : "READ_FAILED",
+      `读取备份数据失败：${toErrorMessage(error)}`,
+    );
   }
 
   const previousRecordCount = await getStorageValue<number>(
@@ -388,30 +453,46 @@ export const runLocalHistoryBackup = async (
 
   let fileName: string;
   try {
-    fileName = await createUniqueBackupFileName(directoryHandle);
-    const fileHandle = await directoryHandle.getFileHandle(fileName, { create: true });
-    const writable = await fileHandle.createWritable();
-    try {
-      await writable.write(backupData.json);
-      await writable.close();
-    } catch (error) {
-      try {
-        await writable.abort();
-      } catch {
-        // 保留原始写入错误。
-      }
-      throw error;
-    }
+    fileName = await withTimeout(
+      (async () => {
+        const candidateName = await createUniqueBackupFileName(directoryHandle);
+        const fileHandle = await directoryHandle.getFileHandle(candidateName, { create: true });
+        const writable = await fileHandle.createWritable();
+        try {
+          await writable.write(backupData.json);
+          await writable.close();
+        } catch (error) {
+          try {
+            await writable.abort();
+          } catch {
+            // 保留原始写入错误。
+          }
+          throw error;
+        }
+        return candidateName;
+      })(),
+      LOCAL_BACKUP_WRITE_TIMEOUT_MS,
+      "写入备份文件超时",
+    );
   } catch (error) {
-    return updateFailureState("WRITE_FAILED", `写入备份文件失败：${toErrorMessage(error)}`);
+    return updateFailureState(
+      isTimeoutError(error) ? "TIMEOUT" : "WRITE_FAILED",
+      `写入备份文件失败：${toErrorMessage(error)}`,
+    );
   }
 
   // 归档的图片字节单独写进 images/ 子目录。
   // 失败**不判整次备份失败**——JSON 才是主体，图片是附加保险。
   let assetSummary = "";
   try {
-    const assets = await getAllAssets();
-    const assetResult = await writeAssetFiles(directoryHandle, assets);
+    const assetResult = await withTimeout(
+      (async () => {
+        const assets = await getAllAssets();
+        return writeAssetFiles(directoryHandle, assets);
+      })(),
+      LOCAL_BACKUP_WRITE_TIMEOUT_MS,
+      "归档图片备份超时",
+    );
     assetSummary =
       `归档图片 ${assetResult.total} 张` +
       `（新增 ${assetResult.written}，已存在 ${assetResult.skipped}` +
@@ -431,7 +512,11 @@ export const runLocalHistoryBackup = async (
     cleanupWarning = "本次生成了空备份，为保护已有数据已跳过旧文件清理";
   } else {
     try {
-      await cleanupOldBackups(directoryHandle, retentionCount);
+      await withTimeout(
+        cleanupOldBackups(directoryHandle, retentionCount),
+        LOCAL_BACKUP_CLEANUP_TIMEOUT_MS,
+        "清理旧备份超时",
+      );
     } catch (error) {
       cleanupWarning = `旧备份清理失败：${toErrorMessage(error)}`;
     }

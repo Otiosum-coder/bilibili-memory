@@ -164,7 +164,8 @@ export type LocalHistoryBackupErrorCode =
   | "PERMISSION_REQUIRED"
   | "EMPTY_HISTORY_ANOMALY"
   | "READ_FAILED"
-  | "WRITE_FAILED";
+  | "WRITE_FAILED"
+  | "TIMEOUT";
 
 export interface LocalHistoryBackupRequest {
   action: "runLocalHistoryBackup";

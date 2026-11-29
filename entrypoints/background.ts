@@ -11,6 +11,8 @@ import {
   WebDavSyncItems,
   WebDavSyncKey,
   LOCAL_HISTORY_BACKUP_ALARM,
+  LOCAL_HISTORY_BACKUP_LAST_ERROR,
+  LOCAL_HISTORY_BACKUP_NEEDS_PERMISSION,
   FAVORITE_FOLDER_SYNC_PROGRESS,
   ALL_FAVORITE_FOLDERS_SYNC_PROGRESS,
   FAV_SYNCED_MEDIA_COUNTS,
@@ -384,10 +386,28 @@ export default defineBackground(() => {
     }
   };
 
+  const LOCAL_HISTORY_BACKUP_TOTAL_TIMEOUT_MS = 5 * 60 * 1000;
+
   const runLocalHistoryBackupOnce = (allowEmpty = false): Promise<LocalHistoryBackupResult> => {
     if (localHistoryBackupPromise) return localHistoryBackupPromise;
 
-    localHistoryBackupPromise = runLocalHistoryBackup(allowEmpty).finally(() => {
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    const timeoutResult = new Promise<LocalHistoryBackupResult>((resolve) => {
+      watchdog = setTimeout(() => {
+        const error = "本地备份执行超时，已结束本次等待";
+        void setStorageValues({
+          [LOCAL_HISTORY_BACKUP_LAST_ERROR]: error,
+          [LOCAL_HISTORY_BACKUP_NEEDS_PERMISSION]: false,
+        });
+        resolve({ success: false, errorCode: "TIMEOUT", error });
+      }, LOCAL_HISTORY_BACKUP_TOTAL_TIMEOUT_MS);
+    });
+
+    localHistoryBackupPromise = Promise.race([
+      runLocalHistoryBackup(allowEmpty),
+      timeoutResult,
+    ]).finally(() => {
+      if (watchdog) clearTimeout(watchdog);
       localHistoryBackupPromise = null;
     });
     return localHistoryBackupPromise;
