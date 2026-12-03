@@ -456,7 +456,7 @@ export const History: React.FC = () => {
   const isInitialLoading = loadMode === null || (isLoading && history.length === 0);
 
   return (
-    <main className="min-h-screen bg-gray-50/70 pb-10 text-gray-900 dark:bg-[#0a0a0a] dark:text-neutral-100">
+    <main className="ui-glass-scope min-h-screen bg-gray-50/70 pb-10 text-gray-900 dark:bg-[#0a0a0a] dark:text-neutral-100">
       <header
         data-tour="history-toolbar"
         className="sticky top-0 z-30 border-b border-gray-200/80 bg-white/95 backdrop-blur-md dark:border-neutral-800 dark:bg-[#0a0a0a]/95"

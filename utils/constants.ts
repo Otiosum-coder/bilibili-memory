@@ -129,8 +129,14 @@ export const COLLECTION_ARCHIVE_SYNC_STALE_MS = 120_000;
 export const FAV_RECOVERY_PROGRESS = "favRecoveryProgress";
 /** 恢复结束时，对因限流没处理的条目再等多久重试一次（毫秒） */
 export const FAV_RECOVERY_FINAL_RETRY_DELAY_MS = 30_000;
-/** 关注/收藏发生变动时是否弹系统通知。默认开启 */
+/** 关注/收藏发生变动时是否弹系统通知。默认开启。作为总开关，分项开关见下 */
 export const CHANGE_NOTIFICATION_ENABLED = "changeNotificationEnabled";
+/** 通知分项：关注变动（取关 / 改名 / 注销）。默认开启 */
+export const CHANGE_NOTIFY_FOLLOWING = "changeNotifyFollowing";
+/** 通知分项：收藏内容消失（被删 / 不可见）。默认开启 */
+export const CHANGE_NOTIFY_FAV_VANISHED = "changeNotifyFavVanished";
+/** 通知分项：订阅合集本身失效（合集被删 / 无效）。默认开启 */
+export const CHANGE_NOTIFY_COLLECTION_ARCHIVE = "changeNotifyCollectionArchive";
 
 // 点赞 / 投币互动记录（interactions）
 //
@@ -192,6 +198,8 @@ export const DEFAULT_WEBDAV_SYNC_ITEMS = {
   /** 统一消失档案（v11）。**必须进备份**：它是"内容已经查不到"的唯一留档，
    *  本地丢失就等于永久丢失，与图片字节那种可再抓的缓存完全不同 */
   vanishArchive: true,
+  /** 互动记录忽略名单。误触点赞/投币被人工忽略后不再出现在互动页，属于用户配置，应随备份走 */
+  ignoredInteractions: true,
 };
 
 export type BackupItems = typeof DEFAULT_WEBDAV_SYNC_ITEMS;
@@ -220,6 +228,8 @@ export const DEFAULT_LOCAL_HISTORY_BACKUP_ITEMS: BackupItems = {
    * （`vanishedFavResources` 是它的旧前身，保持默认排除以免改变既有行为。）
    */
   vanishArchive: true,
+  /** 互动忽略名单默认包含：与 vanishArchive 同理，是用户手工整理的配置，丢了会重现误触条目 */
+  ignoredInteractions: true,
 };
 
 /**
@@ -243,6 +253,21 @@ export const DELETED_HISTORY_IDS = "deletedHistoryIds";
 export const THEME_MODE = "themeMode";
 
 export const UPDATE_HISTORY = [
+  {
+    date: "2026-12-04",
+    version: "0.6.0",
+    changes: [
+      "界面：全站改为「液态高光玻璃」风格——侧边栏与总览、收藏、合集、关注、互动、失效、历史等页面统一为半透明玻璃卡片、柔光渐变背景与细线描边；深色主题与系统「减少透明」设置会自动降级为不透明",
+      "界面：统一字体与圆角、阴影层级，关于页、WebDAV 教程页与欢迎页同步改版",
+      "合集：订阅合集本身被删除或失效时，发一次聚合通知",
+      "合集：合集内视频被移到其他合集不再算作消失，显示「已移出合集 · 内容仍在」，也不计入消失统计；只有被删除或不可见才计入",
+      "通知：设置页可分别开关「UP 主变动」「收藏内容消失」「订阅合集变动」，均默认开启，通知失败不影响同步",
+      "互动记录：新增「忽略」——已取消的点赞支持单条忽略或「一键忽略已取消的点赞」，被忽略的记录不再出现在列表与统计中，可在「忽略名单」里随时恢复；忽略名单随备份一起导出导入",
+      "取消：「曾用名」查询入口暂时移除——所依赖的第三方查询网站已不可用，相关提示与设置一并下线，网站恢复后会再上线",
+      "移除「彻底重置」功能，避免误操作清空数据",
+      "数据：本地数据库升级到 v15 并新增互动忽略名单存储，升级自动完成，旧备份仍可正常导入",
+    ],
+  },
   {
     date: "2026-11-25",
     version: "0.5.5",

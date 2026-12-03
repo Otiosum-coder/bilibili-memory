@@ -251,6 +251,7 @@ const FollowingCard = ({
             按需查询入口只给「可疑账号」：已注销 / 名字未知 / 占位文案。
             普通关注的查询走页面顶部的批量按钮，不在每张卡片上堆按钮。
           */}
+          {/* 第三方曾用名查询（aicu.cc）暂时下线，卡片级单查按钮一并注释。
           {lookupEnabled && isSuspiciousFormerNameTarget(item) && !item.thirdPartyQueriedAt && (item.thirdPartyNames?.length ?? 0) === 0 ? (
             <button
               type="button"
@@ -266,6 +267,7 @@ const FollowingCard = ({
               {lookupBusy ? "查询中…" : "查曾用名"}
             </button>
           ) : null}
+          */}
         </div>
 
         {/* 简介：没有简介时用默认文案，保证每张卡片都有这一行内容。
@@ -738,9 +740,9 @@ export const Following = () => {
     filterOptions.find((option) => option.value === filter)?.label ?? "全部关注";
 
   return (
-    <div className="flex h-screen">
+    <div className="ui-glass-scope flex h-screen">
       {/* 左侧筛选面板 */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-gray-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+      <aside className="ui-glass-rail flex w-64 shrink-0 flex-col border-r border-gray-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
         <div className="flex items-center justify-between gap-3 border-b border-gray-200 p-4 dark:border-neutral-800">
           <h2 className="flex min-w-0 items-center gap-2 text-lg font-bold text-gray-900 dark:text-neutral-100">
             <Users className="h-5 w-5 shrink-0 text-pink-500" />
@@ -792,7 +794,7 @@ export const Following = () => {
         <div className="mx-auto max-w-[1500px] px-6 py-5 lg:px-10">
           <div
             data-tour="following-toolbar"
-            className="mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm md:flex-row md:items-center dark:border-neutral-800 dark:bg-neutral-900"
+            className="ui-filter-bar mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm md:flex-row md:items-center dark:border-neutral-800 dark:bg-neutral-900"
           >
             <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
               {activeFilterLabel}
@@ -872,7 +874,9 @@ export const Following = () => {
                 ) : null}
               </div>
 
-              {lookupEnabled ? (
+              {/* 第三方曾用名查询（aicu.cc）暂时下线：网站不可用期间先注释掉入口，
+              以后可用时把这段的注释去掉、并恢复下方进度/提示区块即可。
+          {lookupEnabled ? (
                 lookupRunning ? (
                   <button
                     type="button"
@@ -903,6 +907,7 @@ export const Following = () => {
                   </button>
                 )
               ) : null}
+          */}
 
               <button
                 type="button"
@@ -920,6 +925,7 @@ export const Following = () => {
             批量查询进度。和收藏夹恢复保持一致：进度条 + 统计文案 + 停止按钮，
             而不是只在工具栏按钮里塞一个数字。离开页面再回来也能从 storage 恢复。
           */}
+          {/* 第三方曾用名查询（aicu.cc）暂时下线：服务状态提示、查询进度、批量提示一并注释。
           {serviceDown && !lookupRunning ? (
             <div className="mb-5 flex flex-col justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 md:flex-row md:items-center dark:border-amber-500/30 dark:bg-amber-500/10">
               <div className="text-sm text-amber-800 dark:text-amber-200">
@@ -1016,6 +1022,7 @@ export const Following = () => {
               </div>
             </div>
           ) : null}
+          */}
 
           {loading ? (
             <div className="py-20 text-center text-sm text-gray-400 dark:text-neutral-500">

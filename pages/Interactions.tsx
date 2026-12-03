@@ -3,6 +3,7 @@ import toast from "react-hot-toast";
 import {
   CheckSquare,
   ChevronDown,
+  EyeOff,
   Heart,
   RefreshCw,
   Search,
@@ -14,7 +15,14 @@ import {
 import { Pagination } from "../components/Pagination";
 import { createAssetObjectUrl } from "../utils/assetArchive";
 import { INTERACTIONS_LAST_SYNC, INTERACTIONS_SYNC_PROGRESS } from "../utils/constants";
-import { deleteInteractionItems, getAllInteractions } from "../utils/db";
+import {
+  deleteInteractionItems,
+  getAllIgnoredInteractions,
+  getAllInteractions,
+  getIgnoredInteractionIds,
+  ignoreInteractionItems,
+  unignoreInteractionItems,
+} from "../utils/db";
 import { PLACEHOLDER_COVER_PATH } from "../utils/imageUrl";
 import {
   INTERACTION_FILTER_OPTIONS,
@@ -35,7 +43,12 @@ import {
   type InteractionSort,
 } from "../utils/interactionQuery";
 import { getStorageValue } from "../utils/storage";
-import type { InteractionItem, InteractionState, InteractionType } from "../utils/types";
+import type {
+  IgnoredInteraction,
+  InteractionItem,
+  InteractionState,
+  InteractionType,
+} from "../utils/types";
 import type { InteractionSyncProgress } from "../utils/interactionSync";
 
 const PAGE_SIZE = 24;
@@ -205,12 +218,14 @@ const InteractionCardView = ({
   managing,
   selected,
   onToggleSelect,
+  onIgnore,
 }: {
   item: InteractionItem;
   now: number;
   managing: boolean;
   selected: boolean;
   onToggleSelect: () => void;
+  onIgnore: () => void;
 }) => {
   const detail = buildInteractionDetail(item, now);
   const gone = item.state !== "listed";
@@ -239,7 +254,7 @@ const InteractionCardView = ({
   return (
     <article
       title={hoverTitle}
-      className={`relative flex flex-col overflow-hidden rounded-lg border bg-white transition-shadow hover:shadow-md dark:bg-neutral-900 ${
+      className={`group relative flex flex-col overflow-hidden rounded-lg border bg-white transition-shadow hover:shadow-md dark:bg-neutral-900 ${
         selected
           ? "border-pink-400 ring-2 ring-pink-400/40 dark:border-pink-500"
           : "border-gray-200 dark:border-neutral-800"
@@ -262,6 +277,21 @@ const InteractionCardView = ({
             <Square className="h-4 w-4" />
           )}
           选中
+        </button>
+      ) : null}
+
+      {/* 只为「已取消的点赞」提供忽略：投币是自己主动的行为，误触概率低；
+          忽略后记录仍在库里，只是不再出现在列表。平时隐藏，鼠标悬停卡片时才淡入 */}
+      {!managing && item.type === "like" && item.state === "ended" ? (
+        <button
+          type="button"
+          onClick={onIgnore}
+          title="忽略这条：记录保留在库里，但不再出现在列表中"
+          aria-label="忽略这条互动记录"
+          className="absolute right-2 top-2 z-10 flex items-center gap-1 rounded-md bg-white/95 px-1.5 py-1 text-xs font-medium text-gray-600 opacity-0 shadow-sm backdrop-blur-sm transition hover:text-pink-600 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 dark:bg-neutral-900/95 dark:text-neutral-300 dark:hover:text-pink-400"
+        >
+          <EyeOff className="h-3.5 w-3.5" />
+          忽略
         </button>
       ) : null}
 
@@ -341,18 +371,27 @@ const Interactions = () => {
   const [selected, setSelected] = useState<string[]>([]);
   const [deletePending, setDeletePending] = useState<InteractionItem[] | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  /** 被忽略的记录：只在库里留档，列表默认不展示 */
+  const [ignoredIds, setIgnoredIds] = useState<Set<string>>(new Set());
+  const [ignoredRecords, setIgnoredRecords] = useState<IgnoredInteraction[]>([]);
+  /** 「忽略名单」弹窗 */
+  const [manageIgnoredOpen, setManageIgnoredOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [list, syncAt, storedProgress] = await Promise.all([
+      const [list, syncAt, storedProgress, ignoredIdSet, ignoredList] = await Promise.all([
         getAllInteractions(),
         getStorageValue<number | null>(INTERACTIONS_LAST_SYNC, null),
         getStorageValue<InteractionSyncProgress | null>(INTERACTIONS_SYNC_PROGRESS, null),
+        getIgnoredInteractionIds(),
+        getAllIgnoredInteractions(),
       ]);
       setItems(list);
       setLastSyncAt(syncAt);
       setProgress(storedProgress);
+      setIgnoredIds(ignoredIdSet);
+      setIgnoredRecords(ignoredList);
     } catch (error) {
       console.error("读取互动记录失败:", error);
       toast.error("读取互动记录失败");
@@ -365,7 +404,13 @@ const Interactions = () => {
     void load();
   }, [load]);
 
-  const stats = useMemo(() => buildInteractionStats(items), [items]);
+  /** 忽略过的记录不参与统计、筛选和列表展示 */
+  const visibleItems = useMemo(
+    () => items.filter((entry) => !ignoredIds.has(entry.id)),
+    [items, ignoredIds],
+  );
+
+  const stats = useMemo(() => buildInteractionStats(visibleItems), [visibleItems]);
 
   /** 相对时间只用于悬停说明，这里取一次"现在"即可 */
   const now = useMemo(() => Date.now(), [items]);
@@ -379,13 +424,13 @@ const Interactions = () => {
   );
 
   const stateCounts = useMemo(
-    () => countInteractionStates({ items, type, keyword }),
-    [items, type, keyword],
+    () => countInteractionStates({ items: visibleItems, type, keyword }),
+    [visibleItems, type, keyword],
   );
 
   const filtered = useMemo(
-    () => queryInteractions({ items, keyword, type, state, sort }),
-    [items, keyword, type, state, sort],
+    () => queryInteractions({ items: visibleItems, keyword, type, state, sort }),
+    [visibleItems, keyword, type, state, sort],
   );
 
   /**
@@ -443,6 +488,72 @@ const Interactions = () => {
     }
   };
 
+  /**
+   * 忽略一条或多条：写进忽略名单后从列表移除，但记录本身仍留在库里。
+   * 这里刻意不做「删除」——误触的记录以后可能反而有用，只是不想再看到。
+   */
+  const handleIgnore = async (targets: InteractionItem[]) => {
+    if (targets.length === 0) return;
+    try {
+      await ignoreInteractionItems(targets);
+      const ids = new Set(targets.map((entry) => entry.id));
+      setIgnoredIds((current) => new Set([...current, ...ids]));
+      setIgnoredRecords((current) => {
+        const known = new Set(current.map((entry) => entry.id));
+        return [
+          ...current,
+          ...targets
+            .filter((entry) => !known.has(entry.id))
+            .map((entry) => ({
+              id: entry.id,
+              type: entry.type,
+              bvid: entry.bvid,
+              title: entry.title,
+              authorName: entry.authorName,
+              state: entry.state,
+              ignoredAt: Date.now(),
+            })),
+        ];
+      });
+      setSelected((current) => current.filter((id) => !ids.has(id)));
+      setCurrentPage(1);
+      toast.success(`已忽略 ${targets.length} 条，可在「忽略名单」中恢复`);
+    } catch (error) {
+      console.error("忽略互动记录失败:", error);
+      toast.error("忽略失败");
+    }
+  };
+
+  const handleUnignore = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    try {
+      await unignoreInteractionItems(ids);
+      const removed = new Set(ids);
+      setIgnoredIds((current) => new Set([...current].filter((id) => !removed.has(id))));
+      setIgnoredRecords((current) => current.filter((entry) => !removed.has(entry.id)));
+      setCurrentPage(1);
+      toast.success(`已恢复 ${ids.length} 条`);
+    } catch (error) {
+      console.error("恢复互动记录失败:", error);
+      toast.error("恢复失败");
+    }
+  };
+
+  /**
+   * 一键忽略所有「已取消的点赞」。
+   * 只处理点赞：投币是主动行为、误触概率低，忽略按钮也只给点赞。
+   */
+  const handleIgnoreAllEnded = () => {
+    const targets = visibleItems.filter(
+      (entry) => entry.type === "like" && entry.state === "ended",
+    );
+    if (targets.length === 0) {
+      toast("没有已取消的点赞");
+      return;
+    }
+    void handleIgnore(targets);
+  };
+
   const handleSync = useCallback(async () => {
     setSyncing(true);
     try {
@@ -475,9 +586,9 @@ const Interactions = () => {
   const sortLabel = SORTS.find((option) => option.value === sort)?.label ?? "";
 
   return (
-    <div className="flex h-screen">
+    <div className="ui-glass-scope flex h-screen">
       {/* 左侧：类型切换放在这里（用户一开始没找到顶部的 tab，左侧才是本仓库的惯例位置） */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-gray-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+      <aside className="ui-glass-rail flex w-64 shrink-0 flex-col border-r border-gray-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
         <div className="flex items-center justify-between gap-3 border-b border-gray-200 p-4 dark:border-neutral-800">
           <h2 className="flex min-w-0 items-center gap-2 text-lg font-bold text-gray-900 dark:text-neutral-100">
             <Heart className="h-5 w-5 shrink-0 text-pink-500" />
@@ -538,7 +649,9 @@ const Interactions = () => {
                     ? stateCounts.all
                     : option.value === "listed"
                       ? stateCounts.listed
-                      : stateCounts.gone;
+                      : option.value === "ended"
+                        ? stateCounts.ended
+                        : stateCounts.gone;
                 return (
                   <button
                     key={option.value}
@@ -598,7 +711,7 @@ const Interactions = () => {
             </div>
           </div>
 
-          <div className="mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm md:flex-row md:items-center dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="ui-filter-bar mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm md:flex-row md:items-center dark:border-neutral-800 dark:bg-neutral-900">
             <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
               {INTERACTION_TYPE_LABEL[type]}
               <span className="whitespace-nowrap rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
@@ -695,6 +808,28 @@ const Interactions = () => {
 
               <button
                 type="button"
+                onClick={handleIgnoreAllEnded}
+                title="批量忽略已取消的点赞（记录保留在库里，可在忽略名单中恢复）"
+                className="rounded-full border border-gray-200 px-4 py-1.5 text-sm text-gray-600 transition-colors hover:border-pink-300 hover:text-pink-500 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-pink-500/50 dark:hover:text-pink-400"
+              >
+                一键忽略已取消的点赞
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setManageIgnoredOpen(true)}
+                className="rounded-full border border-gray-200 px-4 py-1.5 text-sm text-gray-600 transition-colors hover:border-pink-300 hover:text-pink-500 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-pink-500/50 dark:hover:text-pink-400"
+              >
+                忽略名单
+                {ignoredRecords.length > 0 ? (
+                  <span className="ml-1 tabular-nums text-xs text-gray-400 dark:text-neutral-500">
+                    {ignoredRecords.length}
+                  </span>
+                ) : null}
+              </button>
+
+              <button
+                type="button"
                 onClick={handleSync}
                 disabled={syncing}
                 className="inline-flex items-center gap-1.5 rounded-full bg-pink-500 px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-pink-600 disabled:cursor-not-allowed disabled:opacity-50"
@@ -764,6 +899,7 @@ const Interactions = () => {
                           : [...current, item.id],
                       )
                     }
+                    onIgnore={() => void handleIgnore([item])}
                   />
                 ))}
               </div>
@@ -876,6 +1012,82 @@ const Interactions = () => {
                 className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-50"
               >
                 {isDeleting ? "删除中…" : `确认删除 ${deletePending.length} 条`}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* 忽略名单：误触清理之后可以在这里恢复 */}
+      {manageIgnoredOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setManageIgnoredOpen(false);
+          }}
+        >
+          <div className="w-full max-w-lg rounded-xl bg-white shadow-xl dark:bg-neutral-900">
+            <div className="flex items-center justify-between border-b border-gray-100 p-5 dark:border-neutral-800">
+              <h3 className="text-base font-bold text-gray-900 dark:text-neutral-100">
+                忽略名单（{ignoredRecords.length}）
+              </h3>
+              <button
+                type="button"
+                aria-label="关闭忽略名单"
+                onClick={() => setManageIgnoredOpen(false)}
+                className="rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="p-5">
+              <p className="text-xs leading-relaxed text-gray-500 dark:text-neutral-400">
+                这些记录只是不在列表里显示，数据仍完整保存在本地。恢复后会重新出现在对应类型的列表中。
+              </p>
+              {ignoredRecords.length === 0 ? (
+                <p className="py-10 text-center text-sm text-gray-400 dark:text-neutral-500">
+                  还没有忽略任何记录。
+                </p>
+              ) : (
+                <ul className="mt-3 max-h-72 space-y-1 overflow-y-auto rounded-lg bg-gray-50 p-2 text-xs dark:bg-neutral-800/60">
+                  {ignoredRecords.map((entry) => (
+                    <li
+                      key={entry.id}
+                      className="flex items-center justify-between gap-2 rounded px-2 py-1.5"
+                    >
+                      <span className="min-w-0 flex-1 truncate text-gray-700 dark:text-neutral-200">
+                        <span className="mr-1.5 rounded bg-white px-1.5 py-0.5 text-gray-500 dark:bg-neutral-800 dark:text-neutral-400">
+                          {entry.type === "like" ? "点赞" : "投币"}
+                        </span>
+                        {entry.title || entry.bvid}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleUnignore([entry.id])}
+                        className="shrink-0 rounded border border-gray-200 px-2 py-1 text-xs text-gray-600 transition-colors hover:border-pink-300 hover:text-pink-600 dark:border-neutral-700 dark:text-neutral-300 dark:hover:text-pink-400"
+                      >
+                        恢复
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <div className="flex justify-end gap-2 border-t border-gray-100 p-4 dark:border-neutral-800">
+              <button
+                type="button"
+                onClick={() => void handleUnignore(ignoredRecords.map((entry) => entry.id))}
+                disabled={ignoredRecords.length === 0}
+                className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              >
+                全部恢复
+              </button>
+              <button
+                type="button"
+                onClick={() => setManageIgnoredOpen(false)}
+                className="rounded-lg bg-pink-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-pink-600"
+              >
+                完成
               </button>
             </div>
           </div>

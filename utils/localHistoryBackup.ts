@@ -31,6 +31,7 @@ import {
   getAllVanishedFavResources,
   getAllVanishArchive,
   getAllInteractions,
+  getAllIgnoredInteractions,
   getAllAssets,
 } from "./db";
 import { assetFileName } from "./assetArchive";
@@ -145,6 +146,7 @@ const LOCAL_BACKUP_DATA_ITEMS: {
   { key: "vanishedFavResources", label: "消失档案", getAll: getAllVanishedFavResources },
   { key: "vanishArchive", label: "消失档案", getAll: getAllVanishArchive },
   { key: "interactions", label: "点赞与投币", getAll: getAllInteractions },
+  { key: "ignoredInteractions", label: "互动忽略名单", getAll: getAllIgnoredInteractions },
 ];
 
 const toErrorMessage = (error: unknown): string => {

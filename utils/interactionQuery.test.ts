@@ -69,7 +69,7 @@ describe("buildInteractionStats", () => {
 });
 
 describe("countInteractionStates", () => {
-  it("所有非 listed 状态都计入已不在列表，点赞与投币分别保留条数", () => {
+  it("ended 单列一档，其余非 listed 状态计入已不在列表", () => {
     const items = [
       makeItem("like", "BV1aa411c7m0"),
       makeItem("coin", "BV1aa411c7m0", { state: "unlisted" }),
@@ -79,7 +79,12 @@ describe("countInteractionStates", () => {
       makeItem("coin", "BV1ee411c7m4", { state: "content_hidden" }),
     ];
 
-    expect(countInteractionStates({ items })).toEqual({ all: 6, listed: 1, gone: 5 });
+    expect(countInteractionStates({ items })).toEqual({
+      all: 6,
+      listed: 1,
+      ended: 1,
+      gone: 4,
+    });
   });
 
   it("计数遵循同一套搜索规则，支持旧标题、大小写和类型组合", () => {
@@ -91,18 +96,23 @@ describe("countInteractionStates", () => {
     ];
     const input = { items, type: "like" as const, keyword: "  oLd  " };
 
-    expect(countInteractionStates(input)).toEqual({ all: 2, listed: 1, gone: 1 });
+    expect(countInteractionStates(input)).toEqual({ all: 2, listed: 1, ended: 1, gone: 0 });
     const counts = countInteractionStates(input);
-    for (const state of ["all", "listed", "gone"] as const) {
+    for (const state of ["all", "listed", "ended", "gone"] as const) {
       expect(counts[state]).toBe(queryInteractions({ ...input, state }).length);
     }
   });
 
-  it("空数据和没有匹配项时三项均为零", () => {
-    expect(countInteractionStates({ items: [] })).toEqual({ all: 0, listed: 0, gone: 0 });
+  it("空数据和没有匹配项时四项均为零", () => {
+    expect(countInteractionStates({ items: [] })).toEqual({
+      all: 0,
+      listed: 0,
+      ended: 0,
+      gone: 0,
+    });
     expect(
       countInteractionStates({ items: [makeItem("like", "BV1aa411c7m0")], type: "coin" }),
-    ).toEqual({ all: 0, listed: 0, gone: 0 });
+    ).toEqual({ all: 0, listed: 0, ended: 0, gone: 0 });
   });
 });
 
@@ -230,18 +240,40 @@ describe("queryInteractions", () => {
     expect(queryInteractions({ items, type: "like" })).toHaveLength(2);
   });
 
-  it("按状态筛选只有三档：全部 / 仍在列表 / 已不在列表", () => {
-    // 内部状态有六个取值，界面只暴露两档；精确原因由卡片徽章表达
+  it("按状态筛选四档：全部 / 仍在列表 / 已取消 / 已不在列表", () => {
+    // 内部状态有六个取值，界面强化出「已取消」一档，方便一键清理误触
     expect(queryInteractions({ items, state: "listed" }).map((item) => item.bvid)).toEqual([
       "BV1aa411c7m0",
     ]);
-    // 命中两条，仍按日期新→旧；两条的日期相同（都是工厂默认值），
-    // 于是并列判据把 bvid 大的排前面，得到 cc → bb
+    // bb 是 ended，与「已不在列表」互斥，这里只剩 retained 的 cc
     expect(queryInteractions({ items, state: "gone" }).map((item) => item.bvid)).toEqual([
       "BV1cc411c7m2",
+    ]);
+    // bb 状态为 ended，进入「已取消」档
+    expect(queryInteractions({ items, state: "ended" }).map((item) => item.bvid)).toEqual([
       "BV1bb411c7m1",
     ]);
     expect(queryInteractions({ items, state: "all" })).toHaveLength(3);
+  });
+
+  it("已取消（ended）与已不在列表互斥，避免同一张卡片出现在两档", () => {
+    const mixed = [
+      makeItem("like", "BV1listed", { state: "listed" }),
+      makeItem("like", "BV1ended", { state: "ended" }),
+      makeItem("like", "BV1gone", { state: "content_deleted" }),
+    ];
+    expect(queryInteractions({ items: mixed, state: "ended" }).map((item) => item.bvid)).toEqual([
+      "BV1ended",
+    ]);
+    expect(queryInteractions({ items: mixed, state: "gone" }).map((item) => item.bvid)).toEqual([
+      "BV1gone",
+    ]);
+    expect(countInteractionStates({ items: mixed })).toEqual({
+      all: 3,
+      listed: 1,
+      ended: 1,
+      gone: 1,
+    });
   });
 
   it("搜索能命中首次记录标题（稿件改名后仍搜得到）", () => {

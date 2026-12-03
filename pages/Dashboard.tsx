@@ -1038,9 +1038,7 @@ const HistoryReportModal = ({
             ].map((item) => (
               <div key={item.label}>
                 <p className="text-xs text-gray-500 dark:text-neutral-400">{item.label}</p>
-                <p className="mt-1 text-lg font-semibold tabular-nums text-gray-900 dark:text-neutral-100">
-                  {item.value}
-                </p>
+                <StatValue value={item.value} />
               </div>
             ))}
           </div>
@@ -1495,7 +1493,7 @@ const Panel = ({
   className?: string;
 }) => (
   <section
-    className={`rounded-xl border border-gray-100 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 ${className}`}
+    className={`ui-panel rounded-xl border border-gray-100 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 ${className}`}
   >
     <div className="mb-3 flex items-center justify-between gap-3">
       <h2 className="text-base font-semibold text-gray-900 dark:text-neutral-100">{title}</h2>
@@ -1546,6 +1544,30 @@ const InfoTip = ({
     </span>
   </span>
 );
+
+/** 把「331 小时 48 分」这类统计值渲染为「数字大、单位小」的层级，
+ *  避免数字与中文单位同字号同字重、整串发沉显得不协调。 */
+const StatValue = ({ value }: { value: string }) => {
+  const parts = value.match(/\d[\d.,]*|[^\d.,]+/g) ?? [value];
+  return (
+    <p className="mt-1 text-lg font-semibold tabular-nums text-gray-900 dark:text-neutral-100">
+      {parts.map((part, index) =>
+        /^\d[\d.,]*$/.test(part) ? (
+          <span key={index}>{part}</span>
+        ) : part.trim() === "" ? (
+          <span key={index}> </span>
+        ) : (
+          <span
+            key={index}
+            className="ml-0.5 text-sm font-medium text-gray-500 dark:text-neutral-400"
+          >
+            {part}
+          </span>
+        ),
+      )}
+    </p>
+  );
+};
 
 export const Dashboard = () => {
   const navigate = useNavigate();
@@ -2205,7 +2227,7 @@ export const Dashboard = () => {
     : "";
 
   return (
-    <div className="h-screen overflow-y-auto">
+    <div className="ui-glass-scope h-screen overflow-y-auto">
       <div className="mx-auto max-w-[1500px] px-6 py-5 lg:px-10">
         {biliLoggedIn === false && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
@@ -2242,7 +2264,7 @@ export const Dashboard = () => {
         )}
         <div
           data-tour="dashboard-overview"
-          className="mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm md:flex-row md:items-center dark:border-neutral-800 dark:bg-neutral-900"
+          className="ui-glass-card ui-glass-header mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm md:flex-row md:items-center dark:border-neutral-800 dark:bg-neutral-900"
         >
           <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
             <LayoutDashboard className="h-5 w-5 text-pink-500" />
@@ -2312,7 +2334,7 @@ export const Dashboard = () => {
                 return (
                   <div
                     key={metric.key}
-                    className="relative min-w-[8.5rem] max-w-[15rem] flex-1 rounded-xl border border-gray-100 bg-white px-4 py-3 shadow-sm transition-colors hover:border-pink-200 hover:bg-pink-50/30 focus-within:ring-2 focus-within:ring-pink-500 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-pink-500/40 dark:hover:bg-pink-500/5"
+                    className="ui-glass-card ui-glass-kpi relative min-w-[8.5rem] max-w-[15rem] flex-1 rounded-xl border border-gray-100 bg-white px-4 py-3 shadow-sm transition-colors hover:border-pink-200 hover:bg-pink-50/30 focus-within:ring-2 focus-within:ring-pink-500 dark:border-neutral-800 dark:bg-neutral-900 dark:hover:border-pink-500/40 dark:hover:bg-pink-500/5"
                   >
                     {/* 覆盖整张卡的主点击区，? 按钮放在它上层，避免按钮嵌套 */}
                     <button

@@ -289,6 +289,18 @@ describe("buildVanishArchiveStats", () => {
   it("空输入不崩", () => {
     expect(buildVanishArchiveStats([]).total).toBe(0);
   });
+
+  it("页面口径：排除「已移出合集」后不再计入消失统计", () => {
+    const all = [
+      buildCollectionArchiveItem(makeCollectionResource("a"), "collection_removed", NOW),
+      buildInteractionArchiveItem(makeInteraction("like", "BV1"), "content_deleted", NOW),
+    ];
+    const gone = buildVanishArchiveStats(
+      all.filter((item) => item.reason !== "collection_removed"),
+    );
+    expect(gone.total).toBe(1);
+    expect(gone.byReason.collection_removed).toBe(0);
+  });
 });
 
 describe("collectLiveVanishArchive：从源记录读时派生", () => {

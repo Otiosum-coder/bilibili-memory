@@ -41,7 +41,8 @@ const ExpandableMenu = ({
     <div className="cursor-pointer">
       <div
         data-tour={tourId}
-        className={`py-4 flex items-center  pl-6 hover:text-pink-500 text-sm ${
+        data-active={location.pathname === to || undefined}
+        className={`ui-nav-item py-4 flex items-center  pl-6 hover:text-pink-500 text-sm ${
           location.pathname === to ? "text-pink-500" : "text-slate-600 dark:text-neutral-300"
         }`}
         onClick={(e) => {
@@ -75,7 +76,8 @@ const ExpandableMenu = ({
             <li key={index}>
               <Link
                 to={item.to}
-                className={`py-4 flex items-center pl-6 hover:text-pink-500 text-sm ${
+                data-active={location.pathname === item.to || undefined}
+                className={`ui-nav-sub py-4 flex items-center pl-6 hover:text-pink-500 text-sm ${
                   location.pathname === item.to
                     ? "text-pink-500"
                     : "text-slate-600 dark:text-neutral-400"

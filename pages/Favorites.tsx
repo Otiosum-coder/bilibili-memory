@@ -1015,9 +1015,9 @@ export const Favorites = () => {
       : "";
 
   return (
-    <div className="flex h-screen bg-gray-50 dark:bg-[#0a0a0a]">
+    <div className="ui-glass-scope flex h-screen bg-gray-50 dark:bg-[#0a0a0a]">
       {/* 左侧收藏夹列表 */}
-      <div className="w-64 bg-white dark:bg-neutral-900 border-r border-gray-200 dark:border-neutral-800 overflow-y-auto flex-shrink-0">
+      <div className="ui-glass-rail w-64 bg-white dark:bg-neutral-900 border-r border-gray-200 dark:border-neutral-800 overflow-y-auto flex-shrink-0">
         <div className="flex items-center justify-between gap-2 border-b border-gray-200 p-4 dark:border-neutral-800">
           <h2 className="flex min-w-0 items-center gap-2 text-lg font-bold">
             <Folder className="h-5 w-5 shrink-0" />
@@ -1225,7 +1225,7 @@ export const Favorites = () => {
           {selectedFolderId && (
             <div
               data-tour="favorites-toolbar"
-              className="mb-6 flex flex-col md:flex-row justify-between md:items-center gap-4 bg-white dark:bg-neutral-900 p-4 rounded-xl shadow-sm border border-gray-100 dark:border-neutral-800"
+              className="ui-filter-bar mb-6 flex flex-col md:flex-row justify-between md:items-center gap-4 bg-white dark:bg-neutral-900 p-4 rounded-xl shadow-sm border border-gray-100 dark:border-neutral-800"
             >
               <div className="flex flex-wrap items-center gap-3">
                 <h1 className="flex items-center gap-2 text-xl font-bold">

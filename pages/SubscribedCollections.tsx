@@ -288,7 +288,12 @@ export const SubscribedCollections = () => {
             attr: snapshot.attr,
             invalidatedKind: snapshot.invalidatedKind,
             vanishedInArchive: true,
-          } as SubscribedCollectionResource & { vanishedInArchive: boolean };
+            // 区分「被移出合集（内容仍在）」与「稿件已删/不可见」
+            vanishedReason: entry.reason,
+          } as SubscribedCollectionResource & {
+            vanishedInArchive: boolean;
+            vanishedReason?: string;
+          };
         });
     } catch (error) {
       console.warn("合并合集消失档案失败:", error);
@@ -436,8 +441,8 @@ export const SubscribedCollections = () => {
     SEARCH_OPTIONS.find((option) => option.value === searchType)?.label || "综合搜索";
 
   return (
-    <div className="flex h-screen bg-gray-50 dark:bg-[#0a0a0a]">
-      <aside className="w-64 bg-white dark:bg-neutral-900 border-r border-gray-200 dark:border-neutral-800 overflow-y-auto flex-shrink-0">
+    <div className="ui-glass-scope flex h-screen bg-gray-50 dark:bg-[#0a0a0a]">
+      <aside className="ui-glass-rail w-64 bg-white dark:bg-neutral-900 border-r border-gray-200 dark:border-neutral-800 overflow-y-auto flex-shrink-0">
         <div className="p-4 border-b border-gray-200 dark:border-neutral-800 flex items-center justify-between gap-3">
           <h2 className="text-lg font-bold flex items-center gap-2 min-w-0">
             <LibraryBig className="w-5 h-5 shrink-0" />
@@ -523,7 +528,7 @@ export const SubscribedCollections = () => {
       <main className="flex-1 overflow-y-auto" ref={contentRef}>
         <div className="p-6">
           {selectedCollection ? (
-            <section className="mb-6 flex flex-col md:flex-row justify-between md:items-center gap-4 bg-white dark:bg-neutral-900 p-4 rounded-xl shadow-sm border border-gray-100 dark:border-neutral-800">
+            <section className="ui-filter-bar mb-6 flex flex-col md:flex-row justify-between md:items-center gap-4 bg-white dark:bg-neutral-900 p-4 rounded-xl shadow-sm border border-gray-100 dark:border-neutral-800">
               <div className="min-w-0">
                 <h1 className="text-xl font-bold flex items-center gap-2 min-w-0">
                   <span className="truncate">{selectedCollection.title}</span>
@@ -750,11 +755,24 @@ export const SubscribedCollections = () => {
                           <LibraryBig className="w-8 h-8" />
                         </div>
                       )}
-                      {(item as typeof item & { vanishedInArchive?: boolean }).vanishedInArchive ? (
-                        <span className="absolute left-1.5 top-1.5 rounded bg-amber-600/90 px-1.5 py-0.5 text-[11px] font-medium text-white">
-                          已失效 · 本地保留
-                        </span>
-                      ) : null}
+                      {(() => {
+                        const archiveMeta = item as typeof item & {
+                          vanishedInArchive?: boolean;
+                          vanishedReason?: string;
+                        };
+                        if (!archiveMeta.vanishedInArchive) return null;
+                        // 被移到其他合集时内容仍然在，不能当成"已失效"吓人
+                        const movedOut = archiveMeta.vanishedReason === "collection_removed";
+                        return (
+                          <span
+                            className={`absolute left-1.5 top-1.5 rounded px-1.5 py-0.5 text-[11px] font-medium text-white ${
+                              movedOut ? "bg-sky-600/90" : "bg-amber-600/90"
+                            }`}
+                          >
+                            {movedOut ? "已移出合集 · 内容仍在" : "已失效 · 本地保留"}
+                          </span>
+                        );
+                      })()}
                       {/* 时长压在封面右下角。它是"基本不变"的元数据，
                           比标题更能说明这是哪条内容——标题会被占位文案顶掉 */}
                       {formatInteractionDuration(item.duration) ? (

@@ -138,6 +138,10 @@ export interface DBConfig {
       keyPath: string;
       indexes: string[];
     };
+    ignoredInteractions: {
+      keyPath: string;
+      indexes: string[];
+    };
   };
 }
 
@@ -800,4 +804,25 @@ export interface InteractionItem {
   /** 最近一次探测时间。未设置表示还没探测过 */
   probeAttemptedAt?: number;
   probeError?: string;
+}
+
+/**
+ * 互动误触忽略名单条目。
+ *
+ * 用户主动「忽略」的点赞 / 投币记录：不再出现在互动页，也不计入消失 / 异常统计。
+ * 这些是用户确认过「不重要」的条目，不是数据丢失——因此与 `interactions` 分表存放，
+ * 删除互动记录（`deleteInteractionItems`）不会影响它们，恢复显示也只是从这张表移除。
+ */
+export interface IgnoredInteraction {
+  /** 与 `InteractionItem.id` 一致：`${type}:${bvid}` */
+  id: string;
+  type: InteractionType;
+  bvid: string;
+  /** 忽略时的标题快照，供管理界面展示 */
+  title: string;
+  authorName?: string;
+  /** 忽略时的互动状态，恢复后仍以互动表里的最新状态为准 */
+  state: InteractionState;
+  /** 忽略时间（毫秒） */
+  ignoredAt: number;
 }

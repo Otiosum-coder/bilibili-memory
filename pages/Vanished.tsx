@@ -1244,7 +1244,11 @@ const Vanished = () => {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [isSortOpen]);
 
-  const stats = useMemo(() => buildVanishArchiveStats(archive), [archive]);
+  // 「已移出合集」只是换了个合集，内容仍在，不该计入消失统计
+  const stats = useMemo(
+    () => buildVanishArchiveStats(archive.filter((item) => item.reason !== "collection_removed")),
+    [archive],
+  );
   const followingByMid = useMemo(
     () => new Map(following.map((item) => [item.mid, item])),
     [following],
@@ -1607,9 +1611,9 @@ const Vanished = () => {
     }`;
 
   return (
-    <div className="flex h-screen">
+    <div className="ui-glass-scope flex h-screen">
       {/* 左侧筛选栏：本仓库的惯例位置，与其他页面一致 */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-gray-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
+      <aside className="ui-glass-rail flex w-64 shrink-0 flex-col border-r border-gray-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
         <div className="flex items-center justify-between gap-3 border-b border-gray-200 p-4 dark:border-neutral-800">
           <h2 className="flex min-w-0 items-center gap-2 text-lg font-bold text-gray-900 dark:text-neutral-100">
             <Trash2 className="h-5 w-5 shrink-0 text-pink-500" />
@@ -1717,7 +1721,7 @@ const Vanished = () => {
             </div>
           </div>
 
-          <div className="mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm md:flex-row md:items-center dark:border-neutral-800 dark:bg-neutral-900">
+          <div className="ui-filter-bar mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm md:flex-row md:items-center dark:border-neutral-800 dark:bg-neutral-900">
             <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
               {VANISH_SOURCE_LABEL[source]}
               <span className="whitespace-nowrap rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">

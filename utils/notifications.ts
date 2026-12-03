@@ -1,7 +1,17 @@
-import { CHANGE_NOTIFICATION_ENABLED } from "./constants";
+import {
+  CHANGE_NOTIFICATION_ENABLED,
+  CHANGE_NOTIFY_COLLECTION_ARCHIVE,
+  CHANGE_NOTIFY_FAV_VANISHED,
+  CHANGE_NOTIFY_FOLLOWING,
+} from "./constants";
 import { VANISH_REASON_LABEL } from "./favVanishedDiff";
 import { getStorageValue } from "./storage";
-import type { FollowingEvent, VanishedFavResource } from "./types";
+import type {
+  CollectionArchive,
+  FollowingEvent,
+  VanishArchiveItem,
+  VanishedFavResource,
+} from "./types";
 
 /**
  * 变动通知。
@@ -117,9 +127,64 @@ export const buildVanishedNotification = (
   };
 };
 
-/** 通知是否启用。默认开启 */
+/**
+ * 订阅合集变动的通知。
+ *
+ * 只在合集壳被删除或失效（`collection_gone` / `collection_invalid`）时通知一次聚合结果。
+ * 「合集里的视频被移到别的合集」不算合集变动，不在这里报——内容还在，只是换了位置。
+ */
+export const buildCollectionArchiveNotification = (
+  archives: CollectionArchive[],
+): ChangeNotification | null => {
+  const affected = archives.filter(
+    (archive) =>
+      archive.reason === "collection_gone" || archive.reason === "collection_invalid",
+  );
+  if (affected.length === 0) return null;
+
+  const titleOf = (archive: CollectionArchive): string =>
+    archive.title || `合集 ${archive.id}`;
+
+  const lines: string[] = [];
+  if (affected.length === 1) {
+    const archive = affected[0];
+    lines.push(
+      `「${titleOf(archive)}」${
+        archive.reason === "collection_gone" ? "已从 B 站消失" : "已失效"
+      }`,
+    );
+    lines.push(`本地已保留 ${archive.resourceCount} 条备份`);
+  } else {
+    lines.push(`${affected.length} 个订阅合集已删除或失效，本地备份已保留`);
+    lines.push(`例如「${titleOf(affected[0])}」`);
+  }
+
+  return {
+    title: "订阅合集变动",
+    message: lines.join("\n"),
+  };
+};
+
+/** 通知是否启用。默认开启。作为总开关，分项开关见 isChangeNotificationCategoryEnabled */
 export const isChangeNotificationEnabled = async (): Promise<boolean> =>
   await getStorageValue<boolean>(CHANGE_NOTIFICATION_ENABLED, true);
+
+/** 通知分类，对应设置页的三个分项开关 */
+export type ChangeNotificationCategory =
+  | "following"
+  | "favVanished"
+  | "collectionArchive";
+
+const CATEGORY_STORAGE_KEY: Record<ChangeNotificationCategory, string> = {
+  following: CHANGE_NOTIFY_FOLLOWING,
+  favVanished: CHANGE_NOTIFY_FAV_VANISHED,
+  collectionArchive: CHANGE_NOTIFY_COLLECTION_ARCHIVE,
+};
+
+/** 分项通知是否开启（总开关之外再判一次）。默认开启 */
+export const isChangeNotificationCategoryEnabled = async (
+  category: ChangeNotificationCategory,
+): Promise<boolean> => await getStorageValue<boolean>(CATEGORY_STORAGE_KEY[category], true);
 
 /**
  * 发送系统通知。
@@ -129,9 +194,11 @@ export const isChangeNotificationEnabled = async (): Promise<boolean> =>
  */
 export const sendChangeNotification = async (
   notification: ChangeNotification,
+  category?: ChangeNotificationCategory,
 ): Promise<void> => {
   try {
     if (!(await isChangeNotificationEnabled())) return;
+    if (category && !(await isChangeNotificationCategoryEnabled(category))) return;
     if (!browser.notifications?.create) {
       console.warn("当前环境不支持通知，已跳过");
       return;

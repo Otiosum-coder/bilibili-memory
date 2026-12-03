@@ -63,6 +63,7 @@ import {
   getAllFollowingEvents,
   getBackupLocalIds,
   getAllInteractions,
+  getAllIgnoredInteractions,
   getAllVanishedFavResources,
   getAllVanishArchive,
   saveHistory,
@@ -81,6 +82,7 @@ import {
   smartMergeVanishedFavResources,
   smartMergeVanishArchive,
   smartMergeInteractions,
+  importIgnoredInteractions,
   getDeletedHistoryIds,
   getHistoryV2Backup,
   mergeHistoryV2Backup,
@@ -206,6 +208,13 @@ const DATA_ITEMS: DataItemDef[] = [
     file: "vanishArchive.json",
     getAll: getAllVanishArchive,
     merge: smartMergeVanishArchive,
+  },
+  {
+    key: "ignoredInteractions",
+    label: "互动忽略名单",
+    file: "ignoredInteractions.json",
+    getAll: getAllIgnoredInteractions,
+    merge: importIgnoredInteractions,
   },
 ];
 
@@ -1006,7 +1015,7 @@ const WebDavSync = () => {
   }, [showBackupDialog]);
 
   return (
-    <main className="min-h-screen bg-gray-50/70 text-gray-900 dark:bg-[#0a0a0a] dark:text-neutral-100">
+    <main className="ui-glass-scope min-h-screen bg-gray-50/70 text-gray-900 dark:bg-[#0a0a0a] dark:text-neutral-100">
       <div className="mx-auto max-w-7xl px-4 py-8 pb-20 sm:px-6">
         <header className="mb-8">
           <div className="flex items-center gap-3">

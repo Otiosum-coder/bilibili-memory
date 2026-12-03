@@ -106,6 +106,8 @@ import {
   putInteractionItems,
   applyInteractionCoverAssets,
   smartMergeInteractions,
+  getAllIgnoredInteractions,
+  importIgnoredInteractions,
 } from "../utils/db";
 import {
   getStorageValue,
@@ -207,6 +209,7 @@ import {
   resourceBvid,
 } from "../utils/favLocalRecovery";
 import {
+  buildCollectionArchiveNotification,
   buildFollowingNotification,
   buildVanishedNotification,
   sendChangeNotification,
@@ -1570,13 +1573,15 @@ export default defineBackground(() => {
       sendResponse({ success: true, running: Boolean(favRecoveryPromise) });
       return true;
     } else if (message.action === "getFormerNameTaskState") {
-      sendResponse({ success: true, running: Boolean(formerNameBatchPromise) });
+      // 第三方曾用名查询（aicu.cc）暂时下线：网站不可用期间一律视为没有任务在跑。
+      sendResponse({ success: true, running: false });
       return true;
     } else if (message.action === "lookupFormerNames") {
-      handleFormerNameBatch(message as { mids?: number[] }, sendResponse);
+      // 已下线：即便收到调用也不发第三方请求，直接返回禁用提示。
+      sendResponse({ success: false, error: "曾用名查询已暂停（第三方站点暂不可用）" });
       return true;
     } else if (message.action === "cancelFormerNames") {
-      handleCancelFormerNames(sendResponse);
+      sendResponse({ success: true });
       return true;
     }
   });
@@ -2310,7 +2315,7 @@ export default defineBackground(() => {
           }
 
           const notification = buildVanishedNotification(archived as any);
-          if (notification) await sendChangeNotification(notification);
+          if (notification) await sendChangeNotification(notification, "favVanished");
         }
       }
     }
@@ -2425,7 +2430,7 @@ export default defineBackground(() => {
           try {
             const todayEvents = await getFollowingEventsByDay(formatLocalDay(Date.now()));
             const notification = buildFollowingNotification(todayEvents);
-            if (notification) await sendChangeNotification(notification);
+            if (notification) await sendChangeNotification(notification, "following");
           } catch (error) {
             // 通知失败不影响同步
             console.error("构建关注变动通知失败:", error);
@@ -3933,7 +3938,11 @@ export default defineBackground(() => {
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
 
-    await replaceSubscribedCollections(collections, { deletedCollectionIds });
+    const archivedCollections = await replaceSubscribedCollections(collections, {
+      deletedCollectionIds,
+    });
+    const archiveNotice = buildCollectionArchiveNotification(archivedCollections);
+    if (archiveNotice) await sendChangeNotification(archiveNotice, "collectionArchive");
     const previousById = new Map(previousCollections.map((item) => [item.id, item]));
     const changedCollections = collections.filter((item) => {
       const previous = previousById.get(item.id);
@@ -4427,6 +4436,13 @@ export default defineBackground(() => {
       file: "vanishArchive.json",
       getAll: getAllVanishArchive,
       merge: smartMergeVanishArchive,
+    },
+    {
+      key: "ignoredInteractions",
+      label: "互动忽略名单",
+      file: "ignoredInteractions.json",
+      getAll: getAllIgnoredInteractions,
+      merge: importIgnoredInteractions,
     },
   ];
 

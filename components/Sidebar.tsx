@@ -191,7 +191,7 @@ export const Sidebar = () => {
   const isDark = themeMode === "dark";
 
   return (
-    <div className="fixed top-0 left-0 w-[152px] bg-gray-100 dark:bg-[#141414] dark:text-neutral-100 flex-shrink-0 h-full">
+    <div className="ui-glass-sidebar fixed top-0 left-0 w-[152px] bg-gray-100 dark:bg-[#141414] dark:text-neutral-100 flex-shrink-0 h-full">
       {!hideUserInfo && <UserInfo />}
 
       <nav className="space-y-2 px-4 pb-4 pt-2">

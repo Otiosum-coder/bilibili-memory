@@ -221,7 +221,7 @@ const MainLayout = ({ children }: MainLayoutProps) => {
   }, []);
 
   return (
-    <div className="flex h-screen dark:bg-[#0a0a0a] dark:text-neutral-100">
+    <div className="ui-app-glass flex h-screen dark:bg-[#0a0a0a] dark:text-neutral-100">
       {!isWelcome && <Sidebar />}
       {/* 主内容区域 */}
       <div className={`${!isWelcome ? "ml-[152px]" : ""} w-full transition-all duration-300`}>

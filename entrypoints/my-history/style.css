@@ -5,6 +5,11 @@
 body {
   margin: 0;
   padding: 0;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 [data-tour-active="true"] {
@@ -94,4 +99,324 @@ html.dark {
 
 *::-webkit-scrollbar-corner {
   background: transparent;
+}
+
+/* ===== 方向二 · 液态高光玻璃（浅色柔雾，scoped 到 .ui-glass-*） ===== */
+:root {
+  --glass-canvas: #fdf7fb;
+  --glass-tint: linear-gradient(135deg, rgba(255, 255, 255, 0.66), rgba(255, 255, 255, 0.3));
+  --glass-sheen: linear-gradient(
+    115deg,
+    rgba(255, 255, 255, 0.45) 0%,
+    rgba(255, 255, 255, 0) 38%,
+    rgba(255, 255, 255, 0) 66%,
+    rgba(255, 255, 255, 0.16) 100%
+  );
+  --glass-blur: blur(18px) saturate(165%);
+  --glass-line: 1px solid rgba(255, 255, 255, 0.72);
+  --glass-shadow: 0 10px 30px rgba(186, 120, 150, 0.16), 0 2px 8px rgba(186, 120, 150, 0.07);
+  --glass-shadow-hover: 0 16px 40px rgba(186, 120, 150, 0.22), 0 4px 12px rgba(186, 120, 150, 0.1);
+  --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+
+.ui-glass-scope {
+  background:
+    radial-gradient(50rem 32rem at 6% -8%, rgba(251, 114, 153, 0.3), transparent 62%),
+    radial-gradient(44rem 30rem at 98% -4%, rgba(167, 139, 250, 0.26), transparent 60%),
+    radial-gradient(52rem 34rem at 88% 106%, rgba(96, 165, 250, 0.22), transparent 64%),
+    radial-gradient(38rem 28rem at 8% 110%, rgba(251, 114, 153, 0.2), transparent 66%),
+    var(--glass-canvas);
+  background-attachment: fixed;
+}
+
+.ui-glass-card,
+.ui-glass-scope .ui-panel {
+  position: relative;
+  background: var(--glass-sheen), var(--glass-tint);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: var(--glass-line);
+  border-radius: 16px;
+  box-shadow: var(--glass-shadow), var(--glass-inset);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.ui-glass-card:hover,
+.ui-glass-scope .ui-panel:hover {
+  transform: translateY(-2px);
+  background: var(--glass-sheen), var(--glass-tint);
+  box-shadow: var(--glass-shadow-hover), var(--glass-inset);
+  z-index: 30;
+}
+
+.ui-glass-header {
+  border-radius: 18px;
+}
+.ui-glass-panel,
+.ui-glass-scope .ui-panel {
+  border-radius: 18px;
+}
+
+.ui-glass-sidebar {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.66), rgba(255, 255, 255, 0.44));
+  border-right: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.55), 0 0 24px rgba(186, 120, 150, 0.06);
+}
+
+/* 深色降级：不专门设计，但保证可读与玻璃感 */
+.dark .ui-glass-scope {
+  background:
+    radial-gradient(50rem 32rem at 6% -8%, rgba(251, 114, 153, 0.16), transparent 62%),
+    radial-gradient(44rem 30rem at 98% -4%, rgba(167, 139, 250, 0.16), transparent 60%),
+    radial-gradient(52rem 34rem at 88% 106%, rgba(96, 165, 250, 0.14), transparent 64%),
+    #0d0b14;
+  background-attachment: fixed;
+}
+.dark .ui-glass-card,
+.dark .ui-glass-scope .ui-panel {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.dark .ui-glass-sidebar {
+  background: linear-gradient(180deg, rgba(22, 20, 30, 0.74), rgba(22, 20, 30, 0.56));
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.06), 0 0 24px rgba(0, 0, 0, 0.3);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .ui-glass-card,
+  .ui-glass-scope .ui-panel {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background: rgba(255, 255, 255, 0.94) !important;
+  }
+  .dark .ui-glass-card,
+  .dark .ui-glass-scope .ui-panel {
+    background: rgba(24, 22, 32, 0.96) !important;
+  }
+  .ui-glass-sidebar {
+    background: rgba(255, 255, 255, 0.96) !important;
+  }
+  .dark .ui-glass-sidebar {
+    background: rgba(22, 20, 30, 0.96) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-glass-card,
+  .ui-glass-scope .ui-panel {
+    transition: none !important;
+  }
+  .ui-glass-card:hover,
+  .ui-glass-scope .ui-panel:hover {
+    transform: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .ui-glass-card,
+  .ui-glass-scope .ui-panel,
+  .ui-glass-sidebar {
+    border: 1px solid CanvasText !important;
+    background: Canvas !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* ===== 弹窗：黑遮罩上提高不透明度，避免玻璃过透导致正文看不清 ===== */
+.ui-glass-scope [role="dialog"] .rounded-xl,
+.ui-glass-scope [role="dialog"] .rounded-2xl,
+.ui-glass-scope [role="dialog"].rounded-xl,
+.ui-glass-scope [role="dialog"].rounded-2xl {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.9)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.6) !important;
+  border-radius: 20px;
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: blur(20px) saturate(140%);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.3);
+}
+.dark .ui-glass-scope [role="dialog"] .rounded-xl,
+.dark .ui-glass-scope [role="dialog"] .rounded-2xl,
+.dark .ui-glass-scope [role="dialog"].rounded-xl,
+.dark .ui-glass-scope [role="dialog"].rounded-2xl {
+  background: linear-gradient(135deg, rgba(28, 25, 36, 0.97), rgba(24, 21, 32, 0.94)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ui-glass-scope [role="dialog"] .rounded-xl,
+  .ui-glass-scope [role="dialog"] .rounded-2xl,
+  .ui-glass-scope [role="dialog"].rounded-xl,
+  .ui-glass-scope [role="dialog"].rounded-2xl {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background: #ffffff !important;
+  }
+  .dark .ui-glass-scope [role="dialog"] .rounded-xl,
+  .dark .ui-glass-scope [role="dialog"] .rounded-2xl,
+  .dark .ui-glass-scope [role="dialog"].rounded-xl,
+  .dark .ui-glass-scope [role="dialog"].rounded-2xl {
+    background: #1b1826 !important;
+  }
+}
+@media (forced-colors: active) {
+  .ui-glass-scope [role="dialog"] .rounded-xl,
+  .ui-glass-scope [role="dialog"] .rounded-2xl,
+  .ui-glass-scope [role="dialog"].rounded-xl,
+  .ui-glass-scope [role="dialog"].rounded-2xl {
+    border: 1px solid CanvasText !important;
+    background: Canvas !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+/* 页面级极光铺满整个视口：避免居中的页面 root 只覆盖中段、左右两侧露出白条 */
+body {
+  background:
+    radial-gradient(50rem 32rem at 6% -8%, rgba(251, 114, 153, 0.3), transparent 62%),
+    radial-gradient(44rem 30rem at 98% -4%, rgba(167, 139, 250, 0.26), transparent 60%),
+    radial-gradient(52rem 34rem at 88% 106%, rgba(96, 165, 250, 0.22), transparent 64%),
+    radial-gradient(38rem 28rem at 8% 110%, rgba(251, 114, 153, 0.2), transparent 66%),
+    var(--glass-canvas);
+  background-attachment: fixed;
+}
+.dark body {
+  background:
+    radial-gradient(50rem 32rem at 6% -8%, rgba(251, 114, 153, 0.16), transparent 62%),
+    radial-gradient(44rem 30rem at 98% -4%, rgba(167, 139, 250, 0.16), transparent 60%),
+    radial-gradient(52rem 34rem at 88% 106%, rgba(96, 165, 250, 0.14), transparent 64%),
+    #0d0b14;
+  background-attachment: fixed;
+}
+.ui-glass-scope {
+  background: transparent !important;
+}
+.ui-app-glass {
+  background: transparent !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  body,
+  .dark body {
+    background-attachment: scroll;
+  }
+}
+
+/* ===== 全站：极光底 + 侧栏导航高亮 + 页面卡片自动玻璃化 ===== */
+.ui-app-glass {
+  background:
+    radial-gradient(50rem 32rem at 6% -8%, rgba(251, 114, 153, 0.28), transparent 62%),
+    radial-gradient(44rem 30rem at 98% -4%, rgba(167, 139, 250, 0.24), transparent 60%),
+    radial-gradient(52rem 34rem at 88% 106%, rgba(96, 165, 250, 0.2), transparent 64%),
+    #fdf7fb;
+  background-attachment: fixed;
+}
+.dark .ui-app-glass {
+  background:
+    radial-gradient(50rem 32rem at 6% -8%, rgba(251, 114, 153, 0.16), transparent 62%),
+    radial-gradient(44rem 30rem at 98% -4%, rgba(167, 139, 250, 0.16), transparent 60%),
+    radial-gradient(52rem 34rem at 88% 106%, rgba(96, 165, 250, 0.14), transparent 64%),
+    #0d0b14;
+  background-attachment: fixed;
+}
+
+/* 侧栏导航项：玻璃高亮（加在类上，不改变原有布局/间距） */
+.ui-glass-sidebar .ui-nav-item,
+.ui-glass-sidebar .ui-nav-sub {
+  border-radius: 12px;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.ui-glass-sidebar .ui-nav-item:hover,
+.ui-glass-sidebar .ui-nav-sub:hover {
+  background: rgba(255, 255, 255, 0.55);
+}
+.ui-glass-sidebar [data-active] {
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 2px 8px rgba(186, 120, 150, 0.1);
+}
+.dark .ui-glass-sidebar .ui-nav-item:hover,
+.dark .ui-glass-sidebar .ui-nav-sub:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.dark .ui-glass-sidebar [data-active] {
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* 各页主卡片自动玻璃化：限定 .ui-glass-scope 内的 div/section 白底圆角边框卡片。
+   .ui-filter-bar（筛选/工具条卡片）刻意排除：它内部含搜索类型、排序等下拉，
+   一旦被 backdrop-filter 变成独立层叠上下文，DOM 靠后的内容卡片就会压住下拉。 */
+.ui-glass-scope div.rounded-xl.border.bg-white:not(.ui-filter-bar),
+.ui-glass-scope section.rounded-xl.border.bg-white:not(.ui-filter-bar),
+.ui-glass-scope div.rounded-2xl.border.bg-white:not(.ui-filter-bar),
+.ui-glass-scope section.rounded-2xl.border.bg-white:not(.ui-filter-bar),
+.ui-glass-scope div.rounded-lg.border.bg-white:not(.ui-filter-bar) {
+  background: var(--glass-sheen), var(--glass-tint);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: var(--glass-line);
+  box-shadow: var(--glass-shadow), var(--glass-inset);
+}
+.dark .ui-glass-scope div.rounded-xl.border.bg-white:not(.ui-filter-bar),
+.dark .ui-glass-scope section.rounded-xl.border.bg-white:not(.ui-filter-bar),
+.dark .ui-glass-scope div.rounded-2xl.border.bg-white:not(.ui-filter-bar),
+.dark .ui-glass-scope section.rounded-2xl.border.bg-white:not(.ui-filter-bar),
+.dark .ui-glass-scope div.rounded-lg.border.bg-white:not(.ui-filter-bar) {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+/* 筛选/工具条卡片（搜索类型、排序等下拉的宿主）：不参与玻璃化（见上方 :not(.ui-filter-bar)），
+   并保证它是普通定位元素、不带 backdrop-filter——这样卡片内的下拉（z-20/z-40）会直接
+   在页面根层叠上下文里参与比较，从而盖住 DOM 靠后的内容卡片。 */
+.ui-glass-scope .ui-filter-bar {
+  position: relative;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ui-glass-scope div.rounded-xl.border.bg-white,
+  .ui-glass-scope section.rounded-xl.border.bg-white,
+  .ui-glass-scope div.rounded-2xl.border.bg-white,
+  .ui-glass-scope section.rounded-2xl.border.bg-white,
+  .ui-glass-scope div.rounded-lg.border.bg-white {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background: rgba(255, 255, 255, 0.94) !important;
+  }
+}
+
+/* 页面内部左栏（关注/合集/收藏/互动/失效 的内部导航栏）
+   刻意不用 backdrop-filter：部分左栏内含 fixed inset-0 点击遮罩，模糊会改变其包含块；
+   且密集列表大面积模糊易掉帧。用半透明渐变+内高光边达到玻璃观感。 */
+.ui-glass-rail {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.56));
+  border-right: 1px solid rgba(255, 255, 255, 0.75);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.55);
+}
+.dark .ui-glass-rail {
+  background: linear-gradient(180deg, rgba(30, 26, 40, 0.68), rgba(30, 26, 40, 0.56));
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.05);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ui-glass-rail {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background: rgba(255, 255, 255, 0.95) !important;
+  }
+  .dark .ui-glass-rail {
+    background: rgba(24, 22, 32, 0.96) !important;
+  }
+}
+@media (forced-colors: active) {
+  .ui-glass-rail {
+    background: Canvas !important;
+    border-right: 1px solid CanvasText !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
 }

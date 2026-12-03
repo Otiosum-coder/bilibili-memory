@@ -73,6 +73,11 @@ export const BACKUP_KEY_SPECS: BackupKeySpec[] = [
           ? `${item.type}:${item.bvid}`
           : null,
   },
+  {
+    key: "ignoredInteractions",
+    label: "互动忽略名单",
+    idOf: (item) => (item?.id != null ? String(item.id) : null),
+  },
 ];
 
 export interface BackupPreviewRow {

@@ -6,3 +6,75 @@ body {
   margin: 0;
   padding: 0;
 }
+
+/* ===== 方向二 · 液态高光玻璃（独立入口 webdav-tutorial） ===== */
+:root {
+  --glass-canvas: #fdf7fb;
+  --glass-tint: linear-gradient(135deg, rgba(255, 255, 255, 0.66), rgba(255, 255, 255, 0.3));
+  --glass-sheen: linear-gradient(
+    115deg,
+    rgba(255, 255, 255, 0.45) 0%,
+    rgba(255, 255, 255, 0) 38%,
+    rgba(255, 255, 255, 0) 66%,
+    rgba(255, 255, 255, 0.16) 100%
+  );
+  --glass-blur: blur(18px) saturate(165%);
+  --glass-line: 1px solid rgba(255, 255, 255, 0.72);
+  --glass-shadow: 0 10px 30px rgba(186, 120, 150, 0.16), 0 2px 8px rgba(186, 120, 150, 0.07);
+  --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.92);
+}
+.ui-app-glass {
+  min-height: 100vh;
+  background:
+    radial-gradient(50rem 32rem at 6% -8%, rgba(251, 114, 153, 0.3), transparent 62%),
+    radial-gradient(44rem 30rem at 98% -4%, rgba(167, 139, 250, 0.26), transparent 60%),
+    radial-gradient(52rem 34rem at 88% 106%, rgba(96, 165, 250, 0.22), transparent 64%),
+    radial-gradient(38rem 28rem at 8% 110%, rgba(251, 114, 153, 0.2), transparent 66%),
+    var(--glass-canvas);
+  background-attachment: fixed;
+}
+.dark .ui-app-glass {
+  background:
+    radial-gradient(50rem 32rem at 6% -8%, rgba(251, 114, 153, 0.16), transparent 62%),
+    radial-gradient(44rem 30rem at 98% -4%, rgba(167, 139, 250, 0.16), transparent 60%),
+    radial-gradient(52rem 34rem at 88% 106%, rgba(96, 165, 250, 0.14), transparent 64%),
+    #0d0b14;
+  background-attachment: fixed;
+}
+.ui-glass-card {
+  position: relative;
+  background: var(--glass-sheen), var(--glass-tint);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: var(--glass-line);
+  border-radius: 18px;
+  box-shadow: var(--glass-shadow), var(--glass-inset);
+}
+.dark .ui-glass-card {
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04));
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .ui-glass-card {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background: rgba(255, 255, 255, 0.94) !important;
+  }
+  .dark .ui-glass-card {
+    background: rgba(24, 22, 32, 0.96) !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-app-glass {
+    background-attachment: scroll;
+  }
+}
+@media (forced-colors: active) {
+  .ui-glass-card {
+    border: 1px solid CanvasText !important;
+    background: Canvas !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}

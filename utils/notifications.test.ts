@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { buildFollowingNotification, buildVanishedNotification } from "./notifications";
-import type { FollowingEvent, FollowingEventType, VanishedFavResource } from "./types";
+import {
+  buildCollectionArchiveNotification,
+  buildFollowingNotification,
+  buildVanishedNotification,
+} from "./notifications";
+import type {
+  CollectionArchive,
+  FollowingEvent,
+  FollowingEventType,
+  VanishedFavResource,
+} from "./types";
 import { PLACEHOLDER_COVER_PATH } from "./imageUrl";
 
 const makeEvent = (
@@ -166,5 +175,55 @@ describe("buildVanishedNotification", () => {
 
   it("空数组返回 null", () => {
     expect(buildVanishedNotification([])).toBeNull();
+  });
+});
+
+const makeCollectionArchive = (
+  id: number,
+  reason: CollectionArchive["reason"],
+  title = `合集 ${id}`,
+): CollectionArchive =>
+  ({
+    id,
+    title,
+    cover: "",
+    intro: "",
+    ctime: 1,
+    mtime: 1,
+    media_count: 10,
+    upper: { mid: 1, name: "UP", face: "" },
+    index: 0,
+    reason,
+    archivedAt: 1_800_000_000_000,
+    resourceCount: 5,
+    lastSyncedMediaCount: 10,
+  }) as CollectionArchive;
+
+describe("buildCollectionArchiveNotification", () => {
+  it("合集被删除时通知，并带上合集名", () => {
+    const notification = buildCollectionArchiveNotification([
+      makeCollectionArchive(1, "collection_gone", "我的收藏夹"),
+    ]);
+    expect(notification).not.toBeNull();
+    expect(notification!.title).toBe("订阅合集变动");
+    expect(notification!.message).toContain("我的收藏夹");
+  });
+
+  it("合集失效时也通知", () => {
+    expect(
+      buildCollectionArchiveNotification([makeCollectionArchive(1, "collection_invalid")]),
+    ).not.toBeNull();
+  });
+
+  it("多个合集聚合为一条，不逐条罗列", () => {
+    const notification = buildCollectionArchiveNotification([
+      makeCollectionArchive(1, "collection_gone"),
+      makeCollectionArchive(2, "collection_invalid"),
+    ]);
+    expect(notification!.message).toContain("2 个订阅合集");
+  });
+
+  it("空数组返回 null", () => {
+    expect(buildCollectionArchiveNotification([])).toBeNull();
   });
 });

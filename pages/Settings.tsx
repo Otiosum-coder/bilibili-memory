@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef } from "react";
 import {
+  BellRing,
   Check,
   ChevronDown,
   Compass,
@@ -44,6 +45,9 @@ import {
   DEFAULT_THIRD_PARTY_NAME_LOOKUP_ENABLED,
   THIRD_PARTY_NAME_LOOKUP_CONSENT,
   FIRST_RUN_GUIDE_COMPLETED,
+  CHANGE_NOTIFY_FOLLOWING,
+  CHANGE_NOTIFY_FAV_VANISHED,
+  CHANGE_NOTIFY_COLLECTION_ARCHIVE,
 } from "../utils/constants";
 import toast from "react-hot-toast";
 import { HIDEABLE_MENU_TITLES, SIDEBAR_MENU_TITLES } from "../components/Sidebar";
@@ -118,7 +122,7 @@ const normalizeMenuOrder = (stored: string[]): string[] => {
 };
 
 type SettingsSyncKey = "history" | "following" | "favorites" | "interactions";
-type DangerAction = "defaults" | "data" | "reset";
+type DangerAction = "defaults" | "data";
 
 const DANGER_COPY: Record<
   DangerAction,
@@ -137,13 +141,6 @@ const DANGER_COPY: Record<
       "清空 IndexedDB 中的历史记录、收藏、关注、消失档案和图片归档。偏好设置会保留，操作不可撤销。",
     confirmWord: "清除",
     button: "清除本地数据",
-  },
-  reset: {
-    title: "彻底重置扩展",
-    description:
-      "清空全部本地数据和偏好设置，包括 WebDAV 凭据。已授权的本地备份目录本身会保留，但需要重新配置。",
-    confirmWord: "重置",
-    button: "彻底重置",
   },
 };
 
@@ -239,6 +236,9 @@ const Settings = () => {
   );
   const [thirdPartyConsentGiven, setThirdPartyConsentGiven] = useState(false);
   const [showThirdPartyConsent, setShowThirdPartyConsent] = useState(false);
+  const [notifyFollowing, setNotifyFollowing] = useState(true);
+  const [notifyFavVanished, setNotifyFavVanished] = useState(true);
+  const [notifyCollectionArchive, setNotifyCollectionArchive] = useState(true);
 
   const isPresetInterval = SYNC_INTERVAL_PRESETS.some(
     (option) => option.minutes === Number(syncInterval),
@@ -401,6 +401,11 @@ const Settings = () => {
       );
       setThirdPartyLookupEnabled(thirdPartyEnabled);
       setThirdPartyConsentGiven(thirdPartyConsent);
+      setNotifyFollowing(await getStorageValue<boolean>(CHANGE_NOTIFY_FOLLOWING, true));
+      setNotifyFavVanished(await getStorageValue<boolean>(CHANGE_NOTIFY_FAV_VANISHED, true));
+      setNotifyCollectionArchive(
+        await getStorageValue<boolean>(CHANGE_NOTIFY_COLLECTION_ARCHIVE, true),
+      );
     };
     loadSettings();
     void refreshStorageHealth();
@@ -577,6 +582,17 @@ const Settings = () => {
     await setStorageValue(INTERACTIONS_SYNC_INTERVAL, minutes);
   };
 
+  /** 通知分项开关：四个分项共用一个写库逻辑 */
+  const handleNotifyChange = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    key: string,
+    apply: (value: boolean) => void,
+  ) => {
+    const next = e.target.checked;
+    apply(next);
+    await setStorageValue(key, next);
+  };
+
   const handleFavAutoSyncChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const next = e.target.checked;
     setFavAutoSync(next);
@@ -695,12 +711,6 @@ const Settings = () => {
         setResetStatus("正在清除本地数据...");
         await clearAllDatabaseTables();
         setResetResult("本地数据已清除，偏好设置保留。");
-      } else {
-        setResetStatus("正在清除本地数据...");
-        await clearAllDatabaseTables();
-        setResetStatus("正在清理偏好设置...");
-        await browser.storage.local.clear();
-        setResetResult("彻底重置完成，本地数据与设置已清空。");
       }
 
       setResetSucceeded(true);
@@ -718,7 +728,7 @@ const Settings = () => {
   };
 
   return (
-    <div className="p-6 pb-20 min-h-screen bg-gray-50/30 dark:bg-[#0a0a0a] text-gray-900 dark:text-neutral-100 max-w-6xl mx-auto">
+    <div className="ui-glass-scope p-6 pb-20 min-h-screen bg-gray-50/30 dark:bg-[#0a0a0a] text-gray-900 dark:text-neutral-100 max-w-6xl mx-auto">
       <div className="mb-6">
         <h1 className="text-xl font-bold text-gray-900 dark:text-neutral-100">设置</h1>
         <p className="mt-1 text-sm text-gray-500 dark:text-neutral-400">
@@ -900,26 +910,7 @@ const Settings = () => {
                   清除数据
                 </button>
               </div>
-              <div className="flex items-start justify-between gap-4 p-5">
-                <div>
-                  <p className="text-sm font-medium text-gray-800 dark:text-neutral-100">
-                    彻底重置
-                  </p>
-                  <p className="mt-1 text-xs leading-relaxed text-gray-500 dark:text-neutral-400">
-                    清空全部数据和设置，包括 WebDAV 凭据；本地备份目录授权仍在。
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDangerAction("reset");
-                    setDangerConfirmText("");
-                  }}
-                  className="shrink-0 rounded-lg bg-red-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-red-700"
-                >
-                  彻底重置
-                </button>
-              </div>
+              {/* 「彻底重置」因风险过高于本次移除，如需恢复见 git 历史 */}
             </div>
           </div>
           <div>
@@ -1290,6 +1281,67 @@ const Settings = () => {
             </div>
           </div>
 
+          <div className="border-b border-gray-200 pb-2 dark:border-neutral-800">
+            <h2 className="flex items-center gap-2 text-base font-bold text-gray-800 dark:text-neutral-200">
+              <BellRing className="h-5 w-5 text-amber-500" />
+              通知
+            </h2>
+          </div>
+
+          <div className="w-full rounded-xl border border-gray-100 bg-gray-50 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
+            <div className="border-b border-gray-100 p-5 dark:border-neutral-800">
+              <h3 className="text-base font-medium text-gray-800 dark:text-neutral-100">
+                变动通知
+              </h3>
+              <p className="mt-1 text-xs text-gray-500 dark:text-neutral-400">
+                关注与内容变动时弹系统通知，默认全开，可逐项关闭。通知失败不会影响同步。
+              </p>
+            </div>
+            <div className="divide-y divide-gray-100 dark:divide-neutral-800">
+              {[
+                {
+                  key: CHANGE_NOTIFY_FOLLOWING,
+                  title: "关注变动",
+                  desc: "UP 主取关、改名、账号注销，同步发现后通知",
+                  checked: notifyFollowing,
+                  apply: setNotifyFollowing,
+                },
+                {
+                  key: CHANGE_NOTIFY_FAV_VANISHED,
+                  title: "收藏内容消失",
+                  desc: "收藏夹里的视频被删除或不可见时通知",
+                  checked: notifyFavVanished,
+                  apply: setNotifyFavVanished,
+                },
+                {
+                  key: CHANGE_NOTIFY_COLLECTION_ARCHIVE,
+                  title: "订阅合集变动",
+                  desc: "整个合集被删除或失效时通知一次",
+                  checked: notifyCollectionArchive,
+                  apply: setNotifyCollectionArchive,
+                },
+              ].map((item) => (
+                <div key={item.key} className="flex items-start justify-between gap-4 p-5">
+                  <div>
+                    <p className="text-sm font-medium text-gray-800 dark:text-neutral-100">
+                      {item.title}
+                    </p>
+                    <p className="mt-1 text-xs text-gray-500 dark:text-neutral-400">{item.desc}</p>
+                  </div>
+                  <label className="relative mt-0.5 inline-flex shrink-0 cursor-pointer items-center">
+                    <input
+                      type="checkbox"
+                      className="peer sr-only"
+                      checked={item.checked}
+                      onChange={(e) => void handleNotifyChange(e, item.key, item.apply)}
+                    />
+                    <div className="h-6 w-11 rounded-full bg-gray-200 after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:border after:border-gray-300 after:bg-white after:transition-all after:content-[''] peer-checked:after:translate-x-full peer-checked:after:border-white peer-checked:bg-blue-600 dark:bg-neutral-700 dark:after:border-neutral-600"></div>
+                  </label>
+                </div>
+              ))}
+            </div>
+          </div>
+
       <div className="border-b border-gray-200 pb-2 dark:border-neutral-800">
         <h2 className="flex items-center gap-2 text-base font-bold text-gray-800 dark:text-neutral-200">
           <ShieldAlert className="h-5 w-5 text-pink-500" />
@@ -1297,8 +1349,9 @@ const Settings = () => {
             </h2>
           </div>
 
+          {/* 第三方曾用名查询（aicu.cc）暂时下线：设置卡片整体注释掉。以后网站可用时去掉这段注释即可恢复。
           <div className="w-full rounded-xl border border-gray-100 bg-gray-50 shadow-sm dark:border-neutral-800 dark:bg-neutral-900">
-            <div className="flex items-center justify-between p-5">
+          <div className="flex items-center justify-between p-5">
               <div className="pr-4">
                 <h3 className="text-base font-medium text-gray-800 dark:text-neutral-100">
                   关注列表曾用名查询（第三方）
@@ -1352,6 +1405,7 @@ const Settings = () => {
               </div>
             ) : null}
         </div>
+          */}
           <div className="border-b border-gray-200 pb-2 dark:border-neutral-800">
             <h2 className="flex items-center gap-2 text-base font-bold text-gray-800 dark:text-neutral-200">
               <Compass className="h-5 w-5 text-sky-500" />

@@ -65,14 +65,17 @@ export const INTERACTION_STATE_HINT: Record<InteractionState, string> = {
 };
 
 /**
- * 界面上的筛选只有三档。
+ * 界面上的筛选档位。
  *
  * 内部状态机有六个取值（改写不了：取消 / B 站不再保留 / 稿件被删 / 稿件不可见
  * 是四件不同的事，判定时就必须分开），但**界面不该照搬它**：B 站只给最近 20 条，
  * 绝大多数记录永远停在「仍在列表」，把六个状态平铺出来只会是一屏的 0。
  * 精确原因留在卡片徽章上——只有真的发生时才会看见。
+ *
+ * 额外给「已取消」单独一档：`ended` 是接口查不到、但无法区分「你取消」与
+ * 「B 站不再报告」的那批记录，误触清理主要就是针对它们。
  */
-export type InteractionFilter = "all" | "listed" | "gone";
+export type InteractionFilter = "all" | "listed" | "gone" | "ended";
 
 export const INTERACTION_FILTER_OPTIONS: Array<{
   value: InteractionFilter;
@@ -89,6 +92,11 @@ export const INTERACTION_FILTER_OPTIONS: Array<{
     value: "gone",
     label: "已不在列表",
     hint: "已从 B 站列表里消失的记录。卡片徽章会写明具体原因；判定不了的一律显示为「未判定」，不会猜。",
+  },
+  {
+    value: "ended",
+    label: "已取消",
+    hint: "列表和接口都查不到、极可能是你自己取消的互动。误触的记录可以在这里一键忽略。",
   },
 ];
 
@@ -303,13 +311,14 @@ export const countInteractionStates = (
 ): Record<InteractionFilter, number> => {
   const term = (input.keyword ?? "").trim().toLowerCase();
   const type = input.type ?? "all";
-  const counts = { all: 0, listed: 0, gone: 0 };
+  const counts = { all: 0, listed: 0, gone: 0, ended: 0 };
 
   for (const item of input.items) {
     if (type !== "all" && item.type !== type) continue;
     if (!matchKeyword(item, term)) continue;
     counts.all += 1;
     if (item.state === "listed") counts.listed += 1;
+    else if (item.state === "ended") counts.ended += 1;
     else counts.gone += 1;
   }
 
@@ -326,7 +335,8 @@ export const queryInteractions = (input: InteractionQueryInput): InteractionItem
   const filtered = input.items.filter((item) => {
     if (type !== "all" && item.type !== type) return false;
     if (state === "listed" && item.state !== "listed") return false;
-    if (state === "gone" && item.state === "listed") return false;
+    if (state === "gone" && (item.state === "listed" || item.state === "ended")) return false;
+    if (state === "ended" && item.state !== "ended") return false;
     return matchKeyword(item, term);
   });
 

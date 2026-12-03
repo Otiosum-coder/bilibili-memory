@@ -14,6 +14,7 @@ import {
   HistoryListItem,
   HistoryTombstone,
   HistoryV2Backup,
+  IgnoredInteraction,
   InteractionItem,
   InteractionType,
   LikedMusic,
@@ -44,7 +45,7 @@ import { appendDataSafetyEvent } from "./dataSafetyLog";
 
 const DB_CONFIG: DBConfig = {
   name: "bilibiliHistory",
-  version: 14,
+  version: 15,
   stores: {
     history: {
       keyPath: "id",
@@ -113,6 +114,10 @@ const DB_CONFIG: DBConfig = {
     formerNames: {
       keyPath: "mid",
       indexes: ["queriedAt"],
+    },
+    ignoredInteractions: {
+      keyPath: "id",
+      indexes: [],
     },
   },
 };
@@ -497,6 +502,15 @@ export const openDB = (): Promise<IDBDatabase> => {
         console.log("v13: 已创建合集级消失档案 store");
       }
 
+      // v15：互动误触忽略名单。用户主动「忽略」的点赞 / 投币记录不再出现在互动页，
+      // 也不再计入消失 / 异常统计——这些是用户确认过「不重要」的条目，不是数据丢失。
+      if (oldVersion < 15) {
+        if (!db.objectStoreNames.contains("ignoredInteractions")) {
+          db.createObjectStore("ignoredInteractions", { keyPath: "id" });
+        }
+        console.log("v15: 已创建互动忽略名单 store");
+      }
+
       if (oldVersion > 0 && oldVersion < 12 && db.objectStoreNames.contains("following")) {
         const source = transaction.objectStore("following");
         const target = transaction.objectStore("formerNames");
@@ -531,6 +545,11 @@ export const openDB = (): Promise<IDBDatabase> => {
         archiveStore.createIndex("source", "source", { unique: false });
         archiveStore.createIndex("vanishedAt", "vanishedAt", { unique: false });
         archiveStore.createIndex("reason", "reason", { unique: false });
+      }
+
+      if (!db.objectStoreNames.contains("ignoredInteractions")) {
+        console.log("补创建ignoredInteractions表");
+        db.createObjectStore("ignoredInteractions", { keyPath: "id" });
       }
 
       // 兜底修复：检查并补创建所有缺失的 store
@@ -2327,7 +2346,7 @@ export interface ReplaceSubscribedCollectionsOptions {
 export const replaceSubscribedCollections = async (
   collections: SubscribedCollection[],
   options: ReplaceSubscribedCollectionsOptions = {},
-): Promise<void> => {
+): Promise<CollectionArchive[]> => {
   const db = await openDB();
   const previousCollections = await getAllSubscribedCollections();
   const previousArchives = await getAllCollectionArchives(true);
@@ -2336,6 +2355,8 @@ export const replaceSubscribedCollections = async (
   const incomingIds = new Set(collections.map((item) => item.id));
 
   const archivesToPut: CollectionArchive[] = [];
+  // 本次同步新产生的合集归档（用于事后发一条聚合通知）。已在档案里的旧条目不算。
+  const newlyArchived: CollectionArchive[] = [];
   const archiveIdsToDelete: number[] = [];
   const archiveFor = (
     collection: SubscribedCollection,
@@ -2417,9 +2438,11 @@ export const replaceSubscribedCollections = async (
       continue;
     }
 
-    archivesToPut.push(
-      archiveFor(previous, "collection_gone", existingArchive, localResourceCount),
-    );
+    const archive = archiveFor(previous, "collection_gone", existingArchive, localResourceCount);
+    archivesToPut.push(archive);
+    if (!existingArchive || existingArchive.reason !== "collection_gone") {
+      newlyArchived.push(archive);
+    }
   }
 
   // 按 B 站原来的 index 排序。自动恢复的合集不能因为是在循环末尾
@@ -2448,7 +2471,7 @@ export const replaceSubscribedCollections = async (
     archivesToPut.forEach((archive) => archiveStore.put(archive));
     archiveIdsToDelete.forEach((id) => archiveStore.delete(id));
 
-    tx.oncomplete = () => resolve();
+    tx.oncomplete = () => resolve(newlyArchived);
     tx.onerror = () => reject(tx.error);
   });
 };
@@ -4212,6 +4235,95 @@ export const deleteInteractionItems = async (ids: string[]): Promise<void> => {
   const store = tx.objectStore("interactions");
   for (const id of ids) store.delete(id);
   await transactionDone(tx);
+};
+
+/**
+ * 互动误触忽略名单。
+ *
+ * 与 `interactions` 分表：用户「忽略」只是不希望它出现在列表与统计里，
+ * 原始互动记录仍在（同步会继续更新它），恢复时只需从本表移除，不会丢数据。
+ */
+export const getAllIgnoredInteractions = async (): Promise<IgnoredInteraction[]> => {
+  const db = await openDB();
+  const tx = db.transaction("ignoredInteractions", "readonly");
+  return (await requestResult(
+    tx.objectStore("ignoredInteractions").getAll(),
+  )) as IgnoredInteraction[];
+};
+
+/** 忽略名单的 id 集合（互动页过滤用） */
+export const getIgnoredInteractionIds = async (): Promise<Set<string>> => {
+  const records = await getAllIgnoredInteractions();
+  return new Set(records.map((record) => record.id));
+};
+
+/** 把互动记录加入忽略名单。幂等：同一 id 重复忽略只保留一条。返回实际处理条数 */
+export const ignoreInteractionItems = async (items: InteractionItem[]): Promise<number> => {
+  if (items.length === 0) return 0;
+  const db = await openDB();
+  const tx = db.transaction("ignoredInteractions", "readwrite");
+  const store = tx.objectStore("ignoredInteractions");
+  const ignoredAt = Date.now();
+  let handled = 0;
+  for (const item of items) {
+    if (!item || typeof item.id !== "string" || !item.id) continue;
+    store.put({
+      id: item.id,
+      type: item.type,
+      bvid: item.bvid,
+      title: item.title,
+      authorName: item.authorName,
+      state: item.state,
+      ignoredAt,
+    });
+    handled += 1;
+  }
+  await transactionDone(tx);
+  return handled;
+};
+
+/** 从忽略名单移除（恢复显示）。 */
+export const unignoreInteractionItems = async (ids: string[]): Promise<number> => {
+  if (ids.length === 0) return 0;
+  const db = await openDB();
+  const tx = db.transaction("ignoredInteractions", "readwrite");
+  const store = tx.objectStore("ignoredInteractions");
+  for (const id of ids) store.delete(id);
+  await transactionDone(tx);
+  return ids.length;
+};
+
+/** 导入忽略名单（WebDAV / JSON 恢复）：按 id 取并集，本地已有的跳过。 */
+export const importIgnoredInteractions = async (
+  records: IgnoredInteraction[],
+): Promise<{ merged: number; skipped: number }> => {
+  if (records.length === 0) return { merged: 0, skipped: 0 };
+
+  const db = await openDB();
+  const readTx = db.transaction("ignoredInteractions", "readonly");
+  const stored = (await requestResult(
+    readTx.objectStore("ignoredInteractions").getAll(),
+  )) as IgnoredInteraction[];
+  const localIds = new Set(stored.map((item) => item.id));
+
+  const writeTx = db.transaction("ignoredInteractions", "readwrite");
+  const store = writeTx.objectStore("ignoredInteractions");
+  let merged = 0;
+  let skipped = 0;
+  for (const incoming of records) {
+    if (!incoming || typeof incoming.id !== "string" || !incoming.id) {
+      skipped += 1;
+      continue;
+    }
+    if (localIds.has(incoming.id)) {
+      skipped += 1;
+      continue;
+    }
+    store.put(incoming);
+    merged += 1;
+  }
+  await transactionDone(writeTx);
+  return { merged, skipped };
 };
 
 /**
