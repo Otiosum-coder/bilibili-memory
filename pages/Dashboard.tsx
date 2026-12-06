@@ -97,6 +97,13 @@ import {
   type TrendChartKind,
 } from "../utils/dashboardCharts";
 import { getStorageValue, setStorageValue } from "../utils/storage";
+import {
+  type DashboardStatsSnapshot,
+  isDashboardStatsSnapshotUsable,
+  localDayKey,
+  readDashboardStatsSnapshot,
+  writeDashboardStatsSnapshot,
+} from "../utils/dashboardStatsSnapshot";
 import type { FollowingEvent, FollowingItem, HistoryEvent } from "../utils/types";
 import type { FollowingSyncProgress } from "../utils/followingSync";
 import type { InteractionSyncProgress } from "../utils/interactionSync";
@@ -268,7 +275,7 @@ const DailyChangeChart = ({ points }: { points: DailyChangePoint[] }) => {
   const plotHeight = height - padTop - padBottom;
   const max = Math.max(1, ...points.map((point) => point.total));
   const slot = plotWidth / Math.max(1, points.length);
-  const barWidth = Math.max(2, Math.min(24, slot * 0.66));
+  const barWidth = Math.max(2, Math.min(22, slot * 0.62));
   const tickStep = Math.max(1, Math.ceil(points.length / 6));
 
   return (
@@ -316,7 +323,7 @@ const DailyChangeChart = ({ points }: { points: DailyChangePoint[] }) => {
                   width={barWidth}
                   height={segmentHeight}
                   fill={CHANGE_TYPE_COLOR[STACK_TYPE[key]]}
-                  rx={1}
+                  rx={1.5}
                 />
               );
             })}
@@ -905,30 +912,107 @@ const formatReportDuration = (seconds: number): string => {
 const formatReportPercent = (ratio: number): string =>
   Number.isFinite(ratio) ? `${Math.round(ratio * 100)}%` : "—";
 
-/** 年报里的月度趋势：只用来比较月份高低，不引入第二套坐标轴 */
+/** 年报里的月度趋势：折线 + 面积，强调走势变化而不是单月高低 */
 const ReportMonthlyBars = ({ points }: { points: MonthlyViewPoint[] }) => {
+  const width = 720;
+  const height = 170;
+  const padL = 26;
+  const padR = 14;
+  const padT = 16;
+  const padB = 26;
+  const innerW = width - padL - padR;
+  const innerH = height - padT - padB;
   const max = Math.max(1, ...points.map((point) => point.uniqueContents));
+  const count = points.length;
+  const xOf = (index: number) =>
+    count <= 1 ? padL + innerW / 2 : padL + (innerW * index) / (count - 1);
+  const yOf = (value: number) => padT + innerH - (Math.max(0, value) / max) * innerH;
+  const coords = points.map((point, index) => ({
+    x: xOf(index),
+    y: yOf(point.uniqueContents),
+    point,
+  }));
+  if (coords.length === 0) return null;
+  const baseY = padT + innerH;
+  const line = coords
+    .map((coord, index) => `${index === 0 ? "M" : "L"}${coord.x.toFixed(1)},${coord.y.toFixed(1)}`)
+    .join(" ");
+  const area = `${line} L${coords[coords.length - 1].x.toFixed(1)},${baseY} L${coords[0].x.toFixed(
+    1,
+  )},${baseY} Z`;
+  const peakIndex = coords.reduce(
+    (best, coord, index) => (coord.point.uniqueContents > coords[best].point.uniqueContents ? index : best),
+    0,
+  );
+
   return (
-    <div className="mt-3 flex h-28 items-end gap-1.5">
-      {points.map((point) => (
-        <div
-          key={point.month}
-          className="flex h-full min-w-0 flex-1 flex-col items-center justify-end"
-          title={`${point.month.slice(0, 4)} 年 ${Number(point.month.slice(5))} 月 · ${point.uniqueContents} 个视频`}
-        >
-          <div
-            className="w-full rounded-t bg-pink-500/80"
-            style={{
-              height: point.uniqueContents > 0
-                ? `${Math.max(3, (point.uniqueContents / max) * 100)}%`
-                : "2px",
-            }}
+    <div className="mt-3">
+      <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label="月度趋势折线图">
+        <defs>
+          <linearGradient id="monthlyTrendArea" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#fb7299" stopOpacity="0.26" />
+            <stop offset="100%" stopColor="#fb7299" stopOpacity="0.02" />
+          </linearGradient>
+        </defs>
+        {[0, 0.5, 1].map((ratio) => (
+          <line
+            key={ratio}
+            x1={padL}
+            x2={width - padR}
+            y1={padT + innerH * ratio}
+            y2={padT + innerH * ratio}
+            stroke="currentColor"
+            className="text-gray-200 dark:text-neutral-700"
+            strokeWidth="1"
+            strokeDasharray={ratio === 1 ? "0" : "3 4"}
           />
-          <span className="mt-1 text-[10px] text-gray-400 dark:text-neutral-500">
-            {Number(point.month.slice(5))}月
-          </span>
-        </div>
-      ))}
+        ))}
+        <path d={area} fill="url(#monthlyTrendArea)" />
+        <path
+          d={line}
+          fill="none"
+          stroke="#fb7299"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          pathLength={1}
+          className="ui-line"
+        />
+        {coords.map((coord, index) => (
+          <g key={coord.point.month}>
+            <circle
+              cx={coord.x}
+              cy={coord.y}
+              r={index === peakIndex ? 4 : 2.8}
+              fill="#fff"
+              stroke="#fb7299"
+              strokeWidth="2"
+            >
+              <title>{`${coord.point.month.slice(0, 4)} 年 ${Number(
+                coord.point.month.slice(5),
+              )} 月 · ${coord.point.uniqueContents} 个视频`}</title>
+            </circle>
+            <text
+              x={coord.x}
+              y={height - 8}
+              textAnchor="middle"
+              className="fill-current text-[10px] text-gray-400 dark:text-neutral-500"
+            >
+              {Number(coord.point.month.slice(5))}月
+            </text>
+          </g>
+        ))}
+        {points[peakIndex]?.uniqueContents > 0 ? (
+          <text
+            x={coords[peakIndex].x}
+            y={Math.max(12, coords[peakIndex].y - 8)}
+            textAnchor="middle"
+            className="fill-current text-[10px] font-medium text-pink-500"
+          >
+            {coords[peakIndex].point.uniqueContents}
+          </text>
+        ) : null}
+      </svg>
     </div>
   );
 };
@@ -1588,6 +1672,8 @@ export const Dashboard = () => {
   const [trendChart, setTrendChart] = useState<TrendChartKind>("bar");
   const [authorRecentDays, setAuthorRecentDays] = useState<number>(30);
   const [authorSortBy, setAuthorSortBy] = useState<AuthorSortKey>("watchSeconds");
+  /** 首屏加速：上一次算好的统计视图，只在首屏短暂展示，后台读完后覆盖 */
+  const [snapshotView, setSnapshotView] = useState<DashboardStatsSnapshot["view"] | null>(null);
   const [reportKind, setReportKind] = useState<ReportKind | null>(null);
   const [metrics, setMetrics] = useState({
     historyCount: 0,
@@ -1647,6 +1733,35 @@ export const Dashboard = () => {
     dashboardMountedRef.current = true;
     return () => { dashboardMountedRef.current = false; };
   }, []);
+
+  /**
+   * 首屏加速：挂载时读一次上次的统计快照，口径一致才拿来“先画出来”。
+   * 真正的数据仍由 loadData 读事件重算，算完会覆盖快照（stale-while-revalidate）。
+   * 只在首次挂载读取，避免筛选变化时又被旧快照盖回去。
+   */
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      const saved = await readDashboardStatsSnapshot();
+      if (!active || !saved) return;
+      const usable = isDashboardStatsSnapshotUsable(saved, {
+        viewWindowDays,
+        authorRecentDays,
+        authorSortBy,
+        nowMs: Date.now(),
+      });
+      if (!usable) return;
+      setSnapshotView(saved.view);
+      if (typeof saved.recordStartedAtSec === "number") setRecordStartedAt(saved.recordStartedAtSec);
+    })();
+    return () => { active = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** 口径一变，旧快照立即作废，绝不拿旧窗口/旧榜单口径的数字冒充当前筛选 */
+  useEffect(() => {
+    setSnapshotView(null);
+  }, [viewWindowDays, authorRecentDays, authorSortBy]);
 
   const loadData = useCallback(async (options: { background?: boolean } = {}) => {
     if (!dashboardMountedRef.current) return;
@@ -1997,10 +2112,13 @@ export const Dashboard = () => {
   /** 只保留视频类的观看事件：直播接口不给时长与进度，文章不是视频，都不进统计 */
   const statsEvents = useMemo(() => toStatsEvents(viewEvents), [viewEvents]);
 
-  const dailySeries = useMemo(
+  const liveDailySeries = useMemo(
     () => buildDailyViewSeries(statsEvents, viewWindowDays, Date.now()),
     [statsEvents, viewWindowDays],
   );
+  /** 首屏若命中快照，先用快照序列；viewLoading 结束后自动切回实时值 */
+  const useSnapshotView = viewLoading ? snapshotView : null;
+  const dailySeries = useSnapshotView?.dailySeries ?? liveDailySeries;
 
   /**
    * 图表只从“窗口内第一次真正有观看记录”的那天开始画。
@@ -2025,7 +2143,7 @@ export const Dashboard = () => {
    * 早于它的日期只有**历史快照**（每个视频一条、且只反映最后一次观看状态），
    * 拿它当"记录自"会让人高估早期覆盖度。
    */
-  const realtimeSince = useMemo(() => {
+  const liveRealtimeSince = useMemo(() => {
     let earliest = Number.POSITIVE_INFINITY;
     for (const event of viewEvents) {
       const at = Number(event.observed_at);
@@ -2033,8 +2151,13 @@ export const Dashboard = () => {
     }
     return Number.isFinite(earliest) ? Math.floor(earliest / 1000) : null;
   }, [viewEvents]);
+  const realtimeSince = useSnapshotView?.realtimeSince ?? liveRealtimeSince;
 
-  const viewSummary = useMemo(() => summarizeViewCounts(statsEvents, Date.now()), [statsEvents]);
+  const liveViewSummary = useMemo(
+    () => summarizeViewCounts(statsEvents, Date.now()),
+    [statsEvents],
+  );
+  const viewSummary = useSnapshotView?.viewSummary ?? liveViewSummary;
 
   /**
    * 图表窗口内的子集。活跃天数 / 不同视频必须与图表同口径——
@@ -2045,7 +2168,11 @@ export const Dashboard = () => {
     return filterEventsInRange(statsEvents, fromSec, Math.floor(Date.now() / 1000));
   }, [statsEvents, viewWindowDays]);
 
-  const windowSummary = useMemo(() => summarizeViewCounts(windowEvents, Date.now()), [windowEvents]);
+  const liveWindowSummary = useMemo(
+    () => summarizeViewCounts(windowEvents, Date.now()),
+    [windowEvents],
+  );
+  const windowSummary = useSnapshotView?.windowSummary ?? liveWindowSummary;
 
   /**
    * 榜单按**近期**排序：只有全时段数字时，前几名都是 15–20 个视频，几乎没有区分度，
@@ -2063,7 +2190,7 @@ export const Dashboard = () => {
     return map;
   }, [following]);
 
-  const topAuthors = useMemo(
+  const liveTopAuthors = useMemo(
     () =>
       buildTopAuthors(statsEvents, DASHBOARD_TOP_AUTHOR_LIMIT, {
         recentSinceSec: startOfLocalDaySec(Date.now()) - (authorRecentDays - 1) * (DAY_MS / 1000),
@@ -2072,6 +2199,7 @@ export const Dashboard = () => {
       }),
     [statsEvents, authorRecentDays, authorNameByMid, authorSortBy],
   );
+  const topAuthors = useSnapshotView?.topAuthors ?? liveTopAuthors;
 
   /**
    * 时段分布与「最爱时段」都用**当前所选时间窗口内**的事件。
@@ -2085,15 +2213,55 @@ export const Dashboard = () => {
   }, [statsEvents, viewWindowDays]);
 
   /** 时段分布：24 小时，每小时一根柱子 */
-  const hourSlots = useMemo(() => buildHourHistogram(windowStatsEvents), [windowStatsEvents]);
+  const liveHourSlots = useMemo(() => buildHourHistogram(windowStatsEvents), [windowStatsEvents]);
+  const hourSlots = useSnapshotView?.hourSlots ?? liveHourSlots;
   const hourAxisLabels = useMemo(() => buildHourAxisLabels(), []);
 
   const peakDay = useMemo(() => findPeakDay(dailySeries), [dailySeries]);
 
-  const peakHour = useMemo(
+  const livePeakHour = useMemo(
     () => findPeakHourWindow(buildHourHistogram(windowStatsEvents), 2),
     [windowStatsEvents],
   );
+  const peakHour = useSnapshotView?.peakHour ?? livePeakHour;
+
+  /** 实时链路算完（viewLoading=false）且确有数据时，把结果写回快照供下次首屏使用 */
+  useEffect(() => {
+    if (viewLoading || viewEvents.length === 0) return;
+    if (!dashboardMountedRef.current) return;
+    void writeDashboardStatsSnapshot({
+      v: 1,
+      at: Date.now(),
+      localDay: localDayKey(Date.now()),
+      viewWindowDays,
+      authorRecentDays,
+      authorSortBy,
+      recordStartedAtSec: recordStartedAt,
+      view: {
+        dailySeries: liveDailySeries,
+        realtimeSince: liveRealtimeSince,
+        viewSummary: liveViewSummary,
+        windowSummary: liveWindowSummary,
+        hourSlots: liveHourSlots,
+        peakHour: livePeakHour,
+        topAuthors: liveTopAuthors,
+      },
+    });
+  }, [
+    viewLoading,
+    viewEvents.length,
+    viewWindowDays,
+    authorRecentDays,
+    authorSortBy,
+    recordStartedAt,
+    liveDailySeries,
+    liveRealtimeSince,
+    liveViewSummary,
+    liveWindowSummary,
+    liveHourSlots,
+    livePeakHour,
+    liveTopAuthors,
+  ]);
 
   const reportAvailability = useMemo(
     () => buildReportAvailability(recordStartedAt, Date.now()),
@@ -2379,10 +2547,10 @@ export const Dashboard = () => {
             {/* 观看记录统计：回答"我看了什么"，报告按记录覆盖天数门控 */}
             <Panel
               title="观看记录统计"
-              loading={viewLoading}
+              loading={viewLoading && !snapshotView}
               loadingContent={<WatchStatsSkeleton />}
               hint={
-                viewLoading
+                viewLoading && !snapshotView
                   ? "正在读取观看记录…"
                   : !recordStartedAt
                     ? "还没有观看记录"

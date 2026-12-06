@@ -214,6 +214,45 @@ html.dark {
   }
 }
 
+/* 图表柱状入场：轻微从底部「长出来」，克制、不位移布局 */
+@keyframes uiGrowY {
+  from {
+    transform: scaleY(0.04);
+    opacity: 0.45;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+.ui-glass-scope svg rect {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: uiGrowY 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+/* 折线图入场：用 pathLength=1 归一化后画线 */
+@keyframes uiDrawLine {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.ui-glass-scope svg path.ui-line {
+  stroke-dasharray: 1;
+  animation: uiDrawLine 0.9s ease both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-glass-scope svg rect {
+    animation: none !important;
+  }
+  .ui-glass-scope svg path.ui-line {
+    animation: none !important;
+    stroke-dasharray: none;
+  }
+}
+
 @media (forced-colors: active) {
   .ui-glass-card,
   .ui-glass-scope .ui-panel,
@@ -418,5 +457,29 @@ body {
     border-right: 1px solid CanvasText !important;
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
+  }
+}
+
+/* ===== 适度入场动效（仅淡入，不位移，避免与悬浮阴影冲突） ===== */
+@keyframes uiFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.ui-glass-scope .ui-glass-card,
+.ui-glass-scope .ui-panel {
+  animation: uiFadeIn 0.45s ease both;
+}
+.ui-glass-scope svg {
+  animation: uiFadeIn 0.5s ease both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-glass-scope .ui-glass-card,
+  .ui-glass-scope .ui-panel,
+  .ui-glass-scope svg {
+    animation: none !important;
   }
 }
