@@ -191,10 +191,10 @@ export const Sidebar = () => {
   const isDark = themeMode === "dark";
 
   return (
-    <div className="ui-glass-sidebar fixed top-0 left-0 w-[152px] bg-gray-100 dark:bg-[#141414] dark:text-neutral-100 flex-shrink-0 h-full">
+    <div className="ui-glass-sidebar fixed top-0 left-0 flex h-full w-[152px] flex-shrink-0 flex-col bg-gray-100 dark:bg-[#141414] dark:text-neutral-100">
       {!hideUserInfo && <UserInfo />}
 
-      <nav className="space-y-2 px-4 pb-4 pt-2">
+      <nav className="min-h-0 flex-1 space-y-2 overflow-y-auto px-4 pb-28 pt-2">
         {orderedMenus
           .filter((item) => !hiddenMenus.includes(item.title))
           .map((item) => (
@@ -214,11 +214,7 @@ export const Sidebar = () => {
           className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-sm text-gray-600 transition-colors hover:bg-gray-200 dark:text-neutral-300 dark:hover:bg-neutral-800"
         >
           <span className="flex min-w-0 items-center gap-2">
-            {isDark ? (
-              <Sun className="h-4 w-4 shrink-0" />
-            ) : (
-              <Moon className="h-4 w-4 shrink-0" />
-            )}
+            {isDark ? <Sun className="h-4 w-4 shrink-0" /> : <Moon className="h-4 w-4 shrink-0" />}
             <span className="truncate">{isDark ? "浅色模式" : "深色模式"}</span>
           </span>
           <span
@@ -245,11 +241,7 @@ export const Sidebar = () => {
           title="查看项目信息"
           className="flex w-full items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-gray-200/70 dark:hover:bg-neutral-800/80"
         >
-          <img
-            src="/icon/96.png"
-            alt=""
-            className="h-8 w-8 shrink-0 rounded-lg"
-          />
+          <img src="/icon/96.png" alt="" className="h-8 w-8 shrink-0 rounded-lg" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-medium leading-tight text-gray-700 dark:text-neutral-200">
               哔哩哔哩记忆
