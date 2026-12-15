@@ -29,10 +29,15 @@ stats-*.json
 # - docs/ 是开发期的设计文档与排障记录
 CLAUDE.md
 docs/
+.planning/
+DEV_MERGE_NOTES.md
 
 # 品牌素材生成脚本与源图：只在本机保留，不随仓库发布
 # 仓库里只保留 public/brand/lockup.png（README / 关于页 / 欢迎页实际使用）
 branding/
+screenshots/
+promo/
+assets/banners/
 
 # 构建缓存
 *.tsbuildinfo
