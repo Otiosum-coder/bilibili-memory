@@ -14,7 +14,7 @@ import { buildDashboardSync } from "./dashboardSync";
 describe("buildDashboardSync", () => {
   const now = new Date("2026-12-14T10:00:00").getTime();
 
-  it("按各自的分钟间隔估算，收起时只选最近的有效时间", () => {
+  it("只展示非历史记录的三类同步，收起时选最近的有效时间", () => {
     const result = buildDashboardSync(
       {
         [HISTORY_LAST_SYNC]: now - 3 * 60_000,
@@ -29,12 +29,11 @@ describe("buildDashboardSync", () => {
     );
 
     expect(result.rows).toMatchObject([
-      { name: "历史记录", next: now + 2 * 60_000 },
       { name: "关注列表", next: now + 23 * 60 * 60_000 },
       { name: "收藏夹", next: "自动同步已关闭" },
       { name: "点赞与投币", next: now + 150 * 60_000 },
     ]);
-    expect(result.upcoming).toEqual({ name: "历史记录", at: now + 2 * 60_000 });
+    expect(result.upcoming).toEqual({ name: "点赞与投币", at: now + 150 * 60_000 });
   });
 
   it("未登录、未启用、无收藏夹和首次同步不显示虚构时间", () => {
@@ -45,7 +44,6 @@ describe("buildDashboardSync", () => {
 
     const disconnected = buildDashboardSync(values, now, false, 0);
     expect(disconnected.rows).toMatchObject([
-      { name: "历史记录", next: "等待登录" },
       { name: "关注列表", next: "等待登录" },
       { name: "收藏夹", next: "等待登录" },
       { name: "点赞与投币", next: "自动同步已关闭" },
@@ -53,7 +51,6 @@ describe("buildDashboardSync", () => {
 
     const loggedIn = buildDashboardSync(values, now, true, 0);
     expect(loggedIn.rows).toMatchObject([
-      { name: "历史记录", next: "等待首次同步" },
       { name: "关注列表", next: "等待首次同步" },
       { name: "收藏夹", next: "暂无收藏夹" },
       { name: "点赞与投币", next: "自动同步已关闭" },
@@ -69,11 +66,9 @@ describe("buildDashboardSync", () => {
       [FAVORITES_SYNC_INTERVAL]: 720,
     };
     const pending = buildDashboardSync(values, now, null, null);
-    expect(pending.rows[0].next).toBe("已到预计时间");
-    expect(pending.rows[2].next).toBe("读取中…");
-    expect(pending.upcoming).toEqual({ name: "历史记录", due: true });
+    expect(pending.rows[1].next).toBe("读取中…");
+    expect(pending.upcoming).toBeNull();
     const loaded = buildDashboardSync({ ...values, [SYNC_INTERVAL]: 0 }, now, true, 2);
-    expect(loaded.rows[0].next).toBe("间隔未确定");
     expect(loaded.upcoming).toEqual({ name: "收藏夹", at: now + 720 * 60_000 });
   });
 });

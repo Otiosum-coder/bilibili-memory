@@ -1052,9 +1052,6 @@ const WebDavSync = () => {
                   </div>
                   <div>
                     <h3 className="font-semibold text-gray-950 dark:text-neutral-100">JSON 文件</h3>
-                    <p className="mt-1 text-sm text-gray-600 dark:text-neutral-400">
-                      新备份采用 V3 格式，仍可导入 V1、V2 备份。如需回退扩展版本，请另存一份旧备份。
-                    </p>
                   </div>
                 </div>
 

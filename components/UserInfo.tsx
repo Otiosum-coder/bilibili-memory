@@ -73,6 +73,16 @@ export const UserInfo = () => {
     };
   }, []);
 
+  return <UserProfileCard account={account} loading={loading} />;
+};
+
+const UserProfileCard = ({
+  account,
+  loading = false,
+}: {
+  account: BilibiliAccount | null;
+  loading?: boolean;
+}) => {
   const profileUrl = account?.mid
     ? `https://space.bilibili.com/${account.mid}`
     : "https://www.bilibili.com";
@@ -146,11 +156,11 @@ export const UserInfo = () => {
               >
                 {account.uname || `UID ${account.mid}`}
               </p>
-              <div className="mt-1 flex flex-wrap items-center justify-center gap-1">
+              <div className="mt-1 flex flex-nowrap items-center justify-center gap-[3px]">
                 {account.isVip ? (
                   <span
                     title={account.vipLabel}
-                    className="inline-flex h-[18px] max-w-full items-center justify-center truncate rounded-full px-2 text-[10px] font-semibold leading-none shadow-sm"
+                    className="inline-flex h-[18px] min-w-0 shrink items-center justify-center truncate rounded-full px-1.5 text-[10px] font-semibold leading-none shadow-sm"
                     style={{
                       backgroundColor: account.vipBgColor,
                       color: account.vipTextColor,
@@ -165,7 +175,7 @@ export const UserInfo = () => {
                         ? "正式会员（已通过会员转正答题）"
                         : "注册会员（完成转正答题后成为正式会员）"
                     }
-                    className="inline-flex h-[18px] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-gray-100 px-2 text-[10px] font-medium leading-none text-gray-500 ring-1 ring-inset ring-gray-200 dark:bg-neutral-800 dark:text-neutral-300 dark:ring-neutral-700"
+                    className="inline-flex h-[18px] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-gray-100 px-1.5 text-[10px] font-medium leading-none text-gray-500 ring-1 ring-inset ring-gray-200 dark:bg-neutral-800 dark:text-neutral-300 dark:ring-neutral-700"
                   >
                     {account.level > 0 ? "正式会员" : "注册会员"}
                   </span>
@@ -173,13 +183,13 @@ export const UserInfo = () => {
                 {account.isSeniorMember ? (
                   <span
                     title="硬核会员（已通过 LV6 硬核试炼）"
-                    className="inline-flex h-[18px] shrink-0 items-center justify-center gap-0.5 whitespace-nowrap rounded-full bg-[#f04b4b] px-1.5 text-[10px] font-semibold leading-none text-white shadow-sm"
+                    className="inline-flex h-[18px] shrink-0 items-center justify-center gap-0.5 whitespace-nowrap rounded-full bg-[#f04b4b] px-1 text-[10px] font-semibold leading-none text-white shadow-sm"
                   >
                     <Zap className="h-2.5 w-2.5 fill-current" strokeWidth={0} aria-hidden="true" />
                     硬核会员
                   </span>
                 ) : account.level > 0 ? (
-                  <span className="inline-flex h-[18px] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[#ff6b4a] px-2 text-[10px] font-bold leading-none text-white shadow-sm">
+                  <span className="inline-flex h-[18px] shrink-0 items-center justify-center whitespace-nowrap rounded-full bg-[#ff6b4a] px-1.5 text-[10px] font-bold leading-none text-white shadow-sm">
                     LV{account.level}
                   </span>
                 ) : null}

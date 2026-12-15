@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, Clock3, Heart, History, Star, Users } from "lucide-react";
+import { ChevronDown, Clock3, Heart, Star, Users } from "lucide-react";
 import { buildDashboardSync, DASHBOARD_SYNC_KEYS } from "../utils/dashboardSync";
 import { localDayKey } from "../utils/dashboardStatsSnapshot";
 import { formatDateTime } from "../utils/format";
 
-const icons = { 历史记录: History, 关注列表: Users, 收藏夹: Star, 点赞与投币: Heart };
+const icons = { 关注列表: Users, 收藏夹: Star, 点赞与投币: Heart };
 
 const formatCompactTime = (timestamp: number, now: number) => {
   const date = new Date(timestamp);
@@ -30,7 +30,7 @@ export const DashboardSyncOverview = ({
   loggedIn: boolean | null;
   folderCount: number | null;
 }) => {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
   const [values, setValues] = useState<Record<string, unknown> | null>();
   const [now, setNow] = useState(Date.now);
 
@@ -96,7 +96,7 @@ export const DashboardSyncOverview = ({
         aria-label="自动同步时间一览"
         className={
           expanded
-            ? "order-last grid w-full grid-cols-1 gap-x-4 gap-y-2 min-[660px]:grid-cols-2 min-[1120px]:grid-cols-4"
+            ? "order-last grid w-full grid-cols-1 gap-x-4 gap-y-2 min-[660px]:grid-cols-2 min-[1120px]:grid-cols-3"
             : "hidden"
         }
       >

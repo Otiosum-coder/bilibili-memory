@@ -11,22 +11,12 @@ import {
   FOLLOWING_AUTO_SYNC_ENABLED,
   FOLLOWING_LAST_SYNC,
   FOLLOWING_SYNC_INTERVAL,
-  HISTORY_LAST_SYNC,
   INTERACTIONS_AUTO_SYNC_ENABLED,
   INTERACTIONS_LAST_SYNC,
   INTERACTIONS_SYNC_INTERVAL,
-  SYNC_INTERVAL,
 } from "./constants";
 
 const schedules = [
-  {
-    name: "历史记录",
-    last: HISTORY_LAST_SYNC,
-    interval: SYNC_INTERVAL,
-    defaultMinutes: 1,
-    toggle: null,
-    defaultEnabled: true,
-  },
   {
     name: "关注列表",
     last: FOLLOWING_LAST_SYNC,
