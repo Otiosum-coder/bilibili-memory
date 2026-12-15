@@ -14,7 +14,6 @@ import {
   LOCAL_HISTORY_BACKUP_LAST_CLEANUP_WARNING,
   LOCAL_HISTORY_BACKUP_LAST_ERROR,
   LOCAL_HISTORY_BACKUP_LAST_FILE_NAME,
-  LOCAL_HISTORY_BACKUP_LAST_RECORD_COUNT,
   LOCAL_HISTORY_BACKUP_LAST_SUCCESS_AT,
   LOCAL_HISTORY_BACKUP_NEEDS_PERMISSION,
   LOCAL_HISTORY_BACKUP_RETENTION_COUNT,
@@ -32,6 +31,7 @@ import { getStorageValue, setStorageValue, setStorageValues } from "../utils/sto
 import { LocalHistoryBackupResult } from "../utils/types";
 import { Select } from "./Select";
 import { BackupItemsPicker } from "./BackupItemsPicker";
+import { Switch } from "./Switch";
 
 const LOCAL_BACKUP_ITEM_OPTIONS: { key: BackupItemKey; label: string }[] = [
   { key: "history", label: "历史记录" },
@@ -48,10 +48,8 @@ const LOCAL_BACKUP_ITEM_OPTIONS: { key: BackupItemKey; label: string }[] = [
 ];
 
 export const LocalHistoryBackupPanel = ({
-  preview = false,
   onBackupComplete,
 }: {
-  preview?: boolean;
   onBackupComplete?: (result: LocalHistoryBackupResult) => void;
 }) => {
   const supported = isLocalDirectoryBackupSupported();
@@ -65,7 +63,6 @@ export const LocalHistoryBackupPanel = ({
   const [directoryConfigured, setDirectoryConfigured] = useState(false);
   const [lastSuccessAt, setLastSuccessAt] = useState(0);
   const [lastFileName, setLastFileName] = useState("");
-  const [lastRecordCount, setLastRecordCount] = useState(0);
   const [lastError, setLastError] = useState("");
   const [cleanupWarning, setCleanupWarning] = useState("");
   const [needsPermission, setNeedsPermission] = useState(false);
@@ -81,7 +78,6 @@ export const LocalHistoryBackupPanel = ({
       storedDirectoryName,
       storedLastSuccess,
       storedLastFile,
-      storedRecordCount,
       storedError,
       storedCleanupWarning,
       storedNeedsPermission,
@@ -99,7 +95,6 @@ export const LocalHistoryBackupPanel = ({
       getStorageValue(LOCAL_HISTORY_BACKUP_DIRECTORY_NAME, ""),
       getStorageValue(LOCAL_HISTORY_BACKUP_LAST_SUCCESS_AT, 0),
       getStorageValue(LOCAL_HISTORY_BACKUP_LAST_FILE_NAME, ""),
-      getStorageValue(LOCAL_HISTORY_BACKUP_LAST_RECORD_COUNT, 0),
       getStorageValue(LOCAL_HISTORY_BACKUP_LAST_ERROR, ""),
       getStorageValue(LOCAL_HISTORY_BACKUP_LAST_CLEANUP_WARNING, ""),
       getStorageValue(LOCAL_HISTORY_BACKUP_NEEDS_PERMISSION, false),
@@ -116,7 +111,6 @@ export const LocalHistoryBackupPanel = ({
     setDirectoryName(String(storedDirectoryName));
     setLastSuccessAt(Number(storedLastSuccess));
     setLastFileName(String(storedLastFile));
-    setLastRecordCount(Number(storedRecordCount));
     setLastError(String(storedError));
     setCleanupWarning(String(storedCleanupWarning));
     setNeedsPermission(Boolean(storedNeedsPermission));
@@ -298,51 +292,33 @@ export const LocalHistoryBackupPanel = ({
           </div>
         ) : (
           <>
-            <div className="rounded-xl bg-gray-50 px-4 py-3 dark:bg-neutral-800/70">
-              <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="text-xs text-gray-500 dark:text-neutral-400">备份目录</p>
-                  <p className="mt-1 truncate text-sm font-medium text-gray-800 dark:text-neutral-100">
-                    {directoryConfigured ? directoryName || "已选择目录" : "尚未选择"}
+                  <p className="text-xs font-medium text-gray-500 dark:text-neutral-400">
+                    备份目录
                   </p>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                    <p
+                      className="truncate text-sm font-semibold text-gray-800 dark:text-neutral-100"
+                      title={directoryConfigured ? directoryName || "已选择目录" : undefined}
+                    >
+                      {directoryConfigured ? directoryName || "已选择目录" : "尚未选择"}
+                    </p>
+                    {needsPermission && (
+                      <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+                        需要重新授权
+                      </span>
+                    )}
+                  </div>
                 </div>
-                {needsPermission && (
-                  <span className="shrink-0 text-xs font-medium text-amber-600 dark:text-amber-400">
-                    需要重新授权
-                  </span>
-                )}
-              </div>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => void selectDirectory()}
-                  disabled={isSelectingDirectory || isRunning}
-                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-medium text-white transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-neutral-800"
-                >
-                  {isSelectingDirectory && <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}
-                  {isSelectingDirectory
-                    ? "正在选择..."
-                    : directoryConfigured
-                      ? "更换目录"
-                      : "选择目录"}
-                </button>
-                {directoryConfigured && needsPermission && (
-                  <button
-                    type="button"
-                    onClick={() => void selectDirectory()}
-                    disabled={isRunning || isSelectingDirectory}
-                    className="min-h-9 rounded-lg border border-amber-300 px-3 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-500/30 dark:text-amber-300 dark:hover:bg-amber-500/10 dark:focus-visible:ring-offset-neutral-800"
-                  >
-                    重新授权
-                  </button>
-                )}
-                {directoryConfigured && (
-                  <>
+                <div className="flex flex-wrap items-center gap-2">
+                  {directoryConfigured && (
                     <button
                       type="button"
                       onClick={() => void runNow()}
                       disabled={isRunning || isSelectingDirectory}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800 dark:focus-visible:ring-offset-neutral-800"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-600 px-3 text-xs font-medium text-white shadow-sm transition-colors hover:bg-emerald-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-neutral-800"
                     >
                       {isRunning ? (
                         <LoaderCircle className="h-3.5 w-3.5 animate-spin" />
@@ -351,17 +327,46 @@ export const LocalHistoryBackupPanel = ({
                       )}
                       {isRunning ? "备份中..." : "立即备份"}
                     </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void selectDirectory()}
+                    disabled={isSelectingDirectory || isRunning}
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:focus-visible:ring-offset-neutral-800 ${
+                      directoryConfigured
+                        ? "border border-gray-200 bg-white text-gray-700 hover:border-gray-300 hover:bg-gray-50 dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                        : "bg-emerald-600 text-white shadow-sm hover:bg-emerald-700"
+                    }`}
+                  >
+                    {isSelectingDirectory && <LoaderCircle className="h-3.5 w-3.5 animate-spin" />}
+                    {isSelectingDirectory
+                      ? "正在选择..."
+                      : directoryConfigured
+                        ? "更换目录"
+                        : "选择目录"}
+                  </button>
+                  {directoryConfigured && needsPermission && (
+                    <button
+                      type="button"
+                      onClick={() => void selectDirectory()}
+                      disabled={isRunning || isSelectingDirectory}
+                      className="inline-flex h-9 items-center rounded-lg border border-amber-300 px-3 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 dark:border-amber-500/30 dark:text-amber-300 dark:hover:bg-amber-500/10 dark:focus-visible:ring-offset-neutral-800"
+                    >
+                      重新授权
+                    </button>
+                  )}
+                  {directoryConfigured && (
                     <button
                       type="button"
                       onClick={() => void removeDirectory()}
                       disabled={isRunning || isSelectingDirectory}
-                      className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 text-xs font-medium text-gray-600 transition-colors hover:bg-gray-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-neutral-700"
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-gray-500 transition-colors hover:bg-red-50 hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 disabled:cursor-not-allowed disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-red-500/10 dark:hover:text-red-400"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       移除目录
                     </button>
-                  </>
-                )}
+                  )}
+                </div>
               </div>
             </div>
 
@@ -374,23 +379,19 @@ export const LocalHistoryBackupPanel = ({
                   关闭后仍可立即备份
                 </p>
               </div>
-              <label
-                className={directoryConfigured ? "cursor-pointer" : "cursor-not-allowed"}
-                aria-label="启用本地自动备份"
-              >
-                <input
-                  type="checkbox"
-                  className="peer sr-only"
-                  checked={enabled}
-                  disabled={!directoryConfigured || isRunning || isSelectingDirectory}
-                  onChange={(event) => void toggleEnabled(event.target.checked)}
-                />
-                <span className="relative block h-6 w-11 rounded-full bg-gray-300 ring-offset-2 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:shadow-sm after:transition-transform peer-checked:bg-emerald-600 peer-checked:after:translate-x-5 peer-focus-visible:ring-2 peer-focus-visible:ring-emerald-500 peer-disabled:opacity-50 dark:bg-neutral-700 dark:ring-offset-neutral-900" />
-              </label>
+              <Switch
+                checked={enabled}
+                onChange={(next) => void toggleEnabled(next)}
+                label="启用本地自动备份"
+                disabled={!directoryConfigured || isRunning || isSelectingDirectory}
+                tone="emerald"
+              />
             </div>
 
             <div>
-              <p className="mb-2 text-sm font-medium text-gray-700 dark:text-neutral-300">备份内容</p>
+              <p className="mb-2 text-sm font-medium text-gray-700 dark:text-neutral-300">
+                备份内容
+              </p>
               <BackupItemsPicker
                 options={LOCAL_BACKUP_ITEM_OPTIONS}
                 value={backupItems}
@@ -442,10 +443,9 @@ export const LocalHistoryBackupPanel = ({
             </div>
 
             <p className="text-xs leading-relaxed text-gray-400 dark:text-neutral-500">
-              超出份数的旧备份文件会被自动删除。与「备份周期」一起决定能往前翻多久：
-              每 24 小时 + 7 份 ≈ 一周。<code className="rounded bg-gray-100 px-1 dark:bg-neutral-800">
-                images/
-              </code>{" "}
+              超出份数的旧备份文件会被自动删除。与「备份周期」一起决定能往前翻多久： 每 24 小时 + 7
+              份 ≈ 一周。
+              <code className="rounded bg-gray-100 px-1 dark:bg-neutral-800">images/</code>{" "}
               里的归档图片是增量写入，不受份数限制。
             </p>
 
@@ -462,12 +462,6 @@ export const LocalHistoryBackupPanel = ({
                   <dd className="break-all text-right text-gray-700 dark:text-neutral-200">
                     {lastFileName}
                   </dd>
-                </div>
-              )}
-              {!preview && lastSuccessAt > 0 && backupItems.history && (
-                <div className="flex justify-between gap-3">
-                  <dt>记录数量</dt>
-                  <dd className="tabular-nums">{lastRecordCount.toLocaleString()} 条</dd>
                 </div>
               )}
             </dl>

@@ -11,6 +11,7 @@ node_modules
 package-lock.json
 .output
 .output-style-preview
+.output-dev
 stats.html
 stats-*.json
 .wxt

@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
   CheckCircle2,
-  ChevronDown,
   Clock3,
   CloudDownload,
   CloudUpload,
@@ -22,9 +21,9 @@ import {
   Server,
   ShieldCheck,
   Upload,
-  X,
 } from "lucide-react";
 import { toast } from "react-hot-toast";
+import { Modal } from "../components/Modal";
 import { getStorageValue, setStorageValue } from "@/utils/storage";
 import {
   WEBDAV_CONFIG,
@@ -92,21 +91,13 @@ import {
   getHistoryV2Backup,
   mergeHistoryV2Backup,
 } from "@/utils/db";
-import {
-  FavoriteFolder,
-  SubscribedCollection,
-  type LocalHistoryBackupResult,
-} from "@/utils/types";
-import {
-  formatPreviewCount,
-  StylePreviewSwitch,
-  type StylePreviewProps,
-} from "@/components/StylePreviewSwitch";
+import { FavoriteFolder, SubscribedCollection, type LocalHistoryBackupResult } from "@/utils/types";
 import { LocalHistoryBackupPanel } from "@/components/LocalHistoryBackupPanel";
 import { BackupItemsPicker } from "@/components/BackupItemsPicker";
 import { buildBackupPreview, formatBackupPreview } from "@/utils/backupPreview";
 import { buildHistoryBackupJson } from "@/utils/localHistoryBackup";
 import { restoreBackupPayload } from "@/utils/backupRestore";
+import { formatCount } from "@/utils/format";
 import {
   buildFavoritesCsv,
   buildFavoritesMarkdown,
@@ -305,92 +296,7 @@ const defaultConfig: WebDavConfig = {
   basePath: "/bilibili-history/",
 };
 
-const LocalBackupDetails = ({
-  result,
-  fileName,
-  currentItems,
-  formatNumbers,
-}: {
-  result?: LocalHistoryBackupResult;
-  fileName: string;
-  currentItems: WebDavSyncItems;
-  formatNumbers: boolean;
-}) => {
-  const count = (value: number) => formatPreviewCount(value, formatNumbers);
-  const counts = result?.itemCounts;
-  const images = result?.images;
-  const selected = DATA_ITEMS.filter((item) => currentItems[item.key]);
-  const itemLabel = ({ key, label }: DataItemDef) =>
-    key === "vanishedFavResources" ? "旧版消失档案" : label;
-  return (
-    <div id="local-backup-details" className="grid gap-5 rounded-2xl border border-pink-200/70 bg-white/80 p-5 text-sm sm:col-span-3 lg:grid-cols-[2fr_1fr] dark:border-white/10 dark:bg-neutral-900/80">
-      <section className="min-w-0">
-        <h3 className="flex flex-wrap items-center gap-2 font-semibold">
-          <FileJson2 className="h-4 w-4 text-pink-500" aria-hidden="true" />
-          最近写入的文件
-          <span className="break-all text-xs font-normal text-gray-500 dark:text-neutral-400">
-            {fileName || "未记录文件名"}
-          </span>
-        </h3>
-        {counts ? (
-          <dl className="mt-3 grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
-            {DATA_ITEMS.map((item) => {
-              const { key } = item;
-              const value = counts[key];
-              if (key === "vanishedFavResources" && value === undefined) return null;
-              return (
-                <div key={key} className="flex flex-wrap justify-between gap-1 border-b border-gray-200/60 pb-1.5 dark:border-white/10">
-                  <dt className="text-gray-600 dark:text-neutral-300">
-                    {itemLabel(item)}
-                  </dt>
-                  <dd className="font-medium tabular-nums">
-                    {value === undefined ? (
-                      <span className="font-normal text-gray-500 dark:text-neutral-400">未包含</span>
-                    ) : key === "history" ? (
-                      <>{result.contentCount !== undefined && `${count(result.contentCount)} 个内容 · `}{count(value)} 次观看</>
-                    ) : `${count(value)} 条`}
-                  </dd>
-                </div>
-              );
-            })}
-          </dl>
-        ) : (
-          <div className="mt-2 space-y-2 text-xs leading-5 text-gray-600 dark:text-neutral-300">
-            <p>未记录这份文件的分项数量。观看次数来自最近一次包含历史记录的备份，不一定对应这份文件。</p>
-            <p><strong>当前备份范围：</strong>{selected.map(itemLabel).join("、") || "未选择"}</p>
-          </div>
-        )}
-      </section>
-      <section className="border-t border-gray-200/70 pt-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0 dark:border-white/10">
-        <h3 className="flex items-center gap-2 font-semibold">
-          <ImageIcon className="h-4 w-4 text-pink-500" aria-hidden="true" />
-          归档图片
-          {images && <span className="text-xs font-normal tabular-nums">共 {count(images.total)} 张</span>}
-        </h3>
-        {images ? (
-          <dl className="mt-3 grid grid-cols-3 gap-2 text-xs text-gray-600 dark:text-neutral-300">
-            <div><dt>新增</dt><dd className="mt-1 text-base font-semibold tabular-nums">{count(images.written)}</dd></div>
-            <div><dt>已存在</dt><dd className="mt-1 text-base font-semibold tabular-nums">{count(images.skipped)}</dd></div>
-            <div className={images.failed ? "text-amber-700 dark:text-amber-300" : ""}>
-              <dt>失败</dt><dd className="mt-1 text-base font-semibold tabular-nums">{count(images.failed)}</dd>
-            </div>
-          </dl>
-        ) : images === null ? (
-          <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">图片备份未完成，JSON 文件已写入。</p>
-        ) : (
-          <p className="mt-2 text-xs leading-5 text-gray-600 dark:text-neutral-300">未记录。图片单独保存在 images/ 目录，不计入观看次数。</p>
-        )}
-      </section>
-      <p className="text-xs leading-5 text-gray-500 lg:col-span-2 dark:text-neutral-400">
-        分项和图片统计只在本页手动备份后显示，离开或刷新页面后不保留。
-      </p>
-    </div>
-  );
-};
-
-const WebDavSync = (styleProps: StylePreviewProps) => {
-  const { preview, formatNumbers } = styleProps;
-  const [detailsOpen, setDetailsOpen] = useState(false);
+const WebDavSync = () => {
   const [manualResult, setManualResult] = useState<LocalHistoryBackupResult>();
   // ===== WebDAV 配置状态 =====
   const [config, setConfig] = useState<WebDavConfig>(defaultConfig);
@@ -406,8 +312,6 @@ const WebDavSync = (styleProps: StylePreviewProps) => {
 
   // ===== 备份模式对话框 =====
   const [showBackupDialog, setShowBackupDialog] = useState(false);
-  const backupDialogRef = useRef<HTMLDivElement>(null);
-  const closeDialogButtonRef = useRef<HTMLButtonElement>(null);
 
   // ===== 同步数据项勾选（持久化，后台自动同步共用） =====
   const [selectedKeys, setSelectedKeys] = useState<WebDavSyncItems>(DEFAULT_WEBDAV_SYNC_ITEMS);
@@ -451,15 +355,16 @@ const WebDavSync = (styleProps: StylePreviewProps) => {
   const [lastExportAt, setLastExportAt] = useState<number | null>(null);
 
   const refreshBackupStatus = useCallback(async () => {
-    const [enabled, lastSuccess, recordCount, error, exportedAt, fileName, currentItems] = await Promise.all([
-      getStorageValue<boolean>(LOCAL_HISTORY_BACKUP_ENABLED, false),
-      getStorageValue<number>(LOCAL_HISTORY_BACKUP_LAST_SUCCESS_AT, 0),
-      getStorageValue<number>(LOCAL_HISTORY_BACKUP_LAST_RECORD_COUNT, 0),
-      getStorageValue<string>(LOCAL_HISTORY_BACKUP_LAST_ERROR, ""),
-      getStorageValue<number>(BACKUP_LAST_EXPORT_AT, 0),
-      getStorageValue<string>(LOCAL_HISTORY_BACKUP_LAST_FILE_NAME, ""),
-      getStorageValue(LOCAL_HISTORY_BACKUP_ITEMS, DEFAULT_LOCAL_HISTORY_BACKUP_ITEMS),
-    ]);
+    const [enabled, lastSuccess, recordCount, error, exportedAt, fileName, currentItems] =
+      await Promise.all([
+        getStorageValue<boolean>(LOCAL_HISTORY_BACKUP_ENABLED, false),
+        getStorageValue<number>(LOCAL_HISTORY_BACKUP_LAST_SUCCESS_AT, 0),
+        getStorageValue<number>(LOCAL_HISTORY_BACKUP_LAST_RECORD_COUNT, 0),
+        getStorageValue<string>(LOCAL_HISTORY_BACKUP_LAST_ERROR, ""),
+        getStorageValue<number>(BACKUP_LAST_EXPORT_AT, 0),
+        getStorageValue<string>(LOCAL_HISTORY_BACKUP_LAST_FILE_NAME, ""),
+        getStorageValue(LOCAL_HISTORY_BACKUP_ITEMS, DEFAULT_LOCAL_HISTORY_BACKUP_ITEMS),
+      ]);
     setLocalBackup({
       enabled,
       lastSuccessAt: lastSuccess || null,
@@ -765,7 +670,8 @@ const WebDavSync = (styleProps: StylePreviewProps) => {
 
   /** 通用格式导出（CSV / Markdown）。下载即完成，不需要确认 */
   const handleHumanReadableExport = async (
-    kind: "favorites" | "following" | "followingMd" | "vanished" | "interactions" | "interactionsMd",
+    kind:
+      "favorites" | "following" | "followingMd" | "vanished" | "interactions" | "interactionsMd",
   ) => {
     setIsExportingHumanReadable(true);
     try {
@@ -887,7 +793,12 @@ const WebDavSync = (styleProps: StylePreviewProps) => {
                   ? getBackupHistoryIds()
                   : undefined,
               ]);
-              const rows = buildBackupPreview(payload, localIds, historyLocalIds?.size, historyLocalIds);
+              const rows = buildBackupPreview(
+                payload,
+                localIds,
+                historyLocalIds?.size,
+                historyLocalIds,
+              );
               const confirmed = window.confirm(
                 `即将导入以下数据：\n\n${formatBackupPreview(rows)}\n\n确定继续吗？`,
               );
@@ -968,43 +879,6 @@ const WebDavSync = (styleProps: StylePreviewProps) => {
     await setStorageValue(WEBDAV_AUTO_SYNC_INTERVAL, interval);
   };
 
-  useEffect(() => {
-    if (!showBackupDialog) return;
-
-    const previouslyFocused = document.activeElement as HTMLElement | null;
-    closeDialogButtonRef.current?.focus();
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setShowBackupDialog(false);
-        return;
-      }
-      if (event.key !== "Tab") return;
-
-      const focusable = backupDialogRef.current?.querySelectorAll<HTMLElement>(
-        'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      );
-      if (!focusable?.length) return;
-
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      previouslyFocused?.focus();
-    };
-  }, [showBackupDialog]);
-
   return (
     <main className="ui-glass-scope min-h-screen bg-gray-50/70 text-gray-900 dark:bg-[#0a0a0a] dark:text-neutral-100">
       <div className="mx-auto max-w-7xl px-4 py-8 pb-20 sm:px-6">
@@ -1014,102 +888,126 @@ const WebDavSync = (styleProps: StylePreviewProps) => {
             <h1 className="text-2xl font-bold tracking-tight text-gray-950 dark:text-white">
               数据备份
             </h1>
-            <StylePreviewSwitch {...styleProps} />
           </div>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-gray-600 dark:text-neutral-400">
-            将历史记录安全地保存到本地目录、WebDAV 或 JSON 文件，并在需要时恢复。
-          </p>
         </header>
 
         {/* 备份状态总览：一眼看出三处备份有没有在正常工作。
             异常时这里直接给出"下一步做什么"，不必逐个卡片去找。 */}
-        <section className="mb-8 grid gap-3 sm:grid-cols-3">
+        <section className="mb-8 grid items-start gap-3 sm:grid-cols-3">
           {[
             {
               key: "local",
               title: "本地目录",
-              detail: preview && localBackup.lastSuccessAt
+              dotClass: localBackup.error
+                ? "bg-amber-400"
+                : localBackup.enabled
+                  ? "bg-emerald-500"
+                  : "bg-gray-300 dark:bg-neutral-600",
+              detail: localBackup.lastSuccessAt
                 ? `上次成功 ${new Date(localBackup.lastSuccessAt).toLocaleString()}`
                 : localBackup.enabled
-                ? localBackup.lastSuccessAt
-                  ? `上次成功 ${new Date(localBackup.lastSuccessAt).toLocaleString()}`
-                  : "已启用，尚未成功备份"
-                : "未启用自动备份",
-              sub: preview && localBackup.lastSuccessAt ? (
-                <span className={formatNumbers ? "preview-counts" : ""}>
+                  ? "已启用，尚未成功备份"
+                  : "未启用自动备份",
+              sub: localBackup.lastSuccessAt ? (
+                <span className="formatted-counts">
                   {result?.itemCounts && result.itemCounts.history === undefined ? (
                     "本次未包含历史记录"
                   ) : localBackup.recordCount > 0 || result?.itemCounts?.history === 0 ? (
                     <>
-                      上次备份历史时写入{" "}
-                      <span>{formatPreviewCount(localBackup.recordCount, formatNumbers)}</span> 条观看记录
+                      上次备份历史时写入 <span>{formatCount(localBackup.recordCount)}</span>{" "}
+                      条观看记录
                     </>
-                  ) : "观看记录数量未记录"}
+                  ) : (
+                    "观看记录数量未记录"
+                  )}
                   {!localBackup.enabled && " · 自动备份未开启"}
                 </span>
-              ) : !preview && localBackup.recordCount > 0
-                  ? `上次写入 ${localBackup.recordCount} 条记录`
-                  : undefined,
+              ) : undefined,
+              subClass: undefined,
               warn: localBackup.error || undefined,
+              action: localBackup.enabled
+                ? undefined
+                : {
+                    label: "去开启",
+                    onClick: () =>
+                      document
+                        .getElementById("local-backup-heading")
+                        ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                  },
             },
             {
               key: "webdav",
               title: "WebDAV",
+              dotClass: config.serverUrl && lastSync ? "bg-emerald-500" : "bg-amber-400",
               detail: lastSync ? `上次同步 ${new Date(lastSync).toLocaleString()}` : "尚未同步",
-              sub: autoSyncEnabled
-                ? `自动同步已开启 · 每 ${autoSyncInterval} 分钟`
-                : "自动同步未开启",
-              warn: config.serverUrl ? undefined : "尚未配置服务器地址",
+              sub: config.serverUrl
+                ? autoSyncEnabled
+                  ? `自动同步已开启 · 每 ${autoSyncInterval} 分钟`
+                  : "自动同步未开启"
+                : "尚未配置服务器地址",
+              subClass: config.serverUrl
+                ? undefined
+                : "font-medium text-amber-700 dark:text-amber-300",
+              warn: undefined,
+              action: config.serverUrl
+                ? undefined
+                : {
+                    label: "去配置",
+                    onClick: () =>
+                      document
+                        .getElementById("webdav-heading")
+                        ?.scrollIntoView({ behavior: "smooth", block: "start" }),
+                  },
             },
             {
               key: "export",
               title: "JSON 导出",
+              dotClass: lastExportAt ? "bg-emerald-500" : "bg-gray-300 dark:bg-neutral-600",
               detail: lastExportAt
                 ? `上次导出 ${new Date(lastExportAt).toLocaleString()}`
                 : "尚未导出过",
               sub: "手动触发，适合离线保存与迁移",
+              subClass: undefined,
               warn: undefined,
+              action: undefined,
             },
           ].map((card) => (
             <div
               key={card.key}
-              className="rounded-2xl border border-gray-200 bg-white px-4 py-3.5 dark:border-neutral-800 dark:bg-neutral-900"
+              className="flex h-full flex-col rounded-2xl border border-gray-200 bg-white px-4 py-3.5 dark:border-neutral-800 dark:bg-neutral-900"
             >
-              <p className="text-xs text-gray-500 dark:text-neutral-400">{card.title}</p>
+              <div className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-neutral-400">
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${card.dotClass}`}
+                  aria-hidden="true"
+                />
+                <span>{card.title}</span>
+                {card.action && (
+                  <button
+                    type="button"
+                    onClick={card.action.onClick}
+                    className="ml-auto shrink-0 text-xs font-medium text-pink-700 transition-colors hover:text-pink-800 hover:underline dark:text-pink-300 dark:hover:text-pink-200"
+                  >
+                    {card.action.label} ↓
+                  </button>
+                )}
+              </div>
               <p className="mt-1 text-sm font-medium text-gray-900 dark:text-neutral-100">
                 {card.detail}
               </p>
-              {card.sub ? (
-                <p className="mt-1 text-xs text-gray-400 dark:text-neutral-500">{card.sub}</p>
-              ) : null}
+              <p
+                className={`mt-1 min-h-4 text-xs ${card.subClass ?? "text-gray-400 dark:text-neutral-500"}`}
+              >
+                {card.sub ?? ""}
+              </p>
               {card.warn ? (
                 <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-amber-50 px-2.5 py-2 text-xs leading-5 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   {card.warn}
                 </p>
               ) : null}
-              {preview && card.key === "local" && localBackup.lastSuccessAt && (
-                <button
-                  type="button"
-                  aria-expanded={detailsOpen}
-                  aria-controls={detailsOpen ? "local-backup-details" : undefined}
-                  onClick={() => setDetailsOpen((open) => !open)}
-                  className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-pink-700 hover:underline dark:text-pink-300"
-                >
-                  {detailsOpen ? "收起备份明细" : "查看备份明细"}
-                  <ChevronDown className={`h-3.5 w-3.5 ${detailsOpen ? "rotate-180" : ""}`} aria-hidden="true" />
-                </button>
-              )}
             </div>
           ))}
-          {preview && detailsOpen && localBackup.lastSuccessAt && (
-            <LocalBackupDetails
-              result={result}
-              fileName={localBackup.fileName}
-              currentItems={localBackup.currentItems}
-              formatNumbers={formatNumbers}
-            />
-          )}
         </section>
 
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
@@ -1128,7 +1026,7 @@ const WebDavSync = (styleProps: StylePreviewProps) => {
               </div>
 
               <div data-tour="backup-local">
-                <LocalHistoryBackupPanel preview={preview} onBackupComplete={setManualResult} />
+                <LocalHistoryBackupPanel onBackupComplete={setManualResult} />
               </div>
             </section>
             <section className="space-y-3" aria-labelledby="json-heading">
@@ -1522,7 +1420,9 @@ const WebDavSync = (styleProps: StylePreviewProps) => {
                     <ArrowLeftRight className="h-4.5 w-4.5" />
                   </div>
                   <div>
-                    <h3 className="font-semibold text-gray-950 dark:text-neutral-100">WebDAV 同步</h3>
+                    <h3 className="font-semibold text-gray-950 dark:text-neutral-100">
+                      WebDAV 同步
+                    </h3>
                     <p className="mt-1 text-sm text-gray-600 dark:text-neutral-400">
                       {lastSync
                         ? `上次同步：${new Date(lastSync).toLocaleString()}`
@@ -1624,120 +1524,105 @@ const WebDavSync = (styleProps: StylePreviewProps) => {
               </article>
             </section>
             <aside className="rounded-2xl border border-gray-200 bg-white p-5 dark:border-neutral-800 dark:bg-neutral-900">
-                <h3 className="text-sm font-semibold text-gray-950 dark:text-neutral-100">
-                  备份说明
-                </h3>
-                <ul className="mt-4 space-y-3 text-sm leading-6 text-gray-600 dark:text-neutral-300">
-                  <li className="flex items-start gap-2.5">
-                    <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-pink-600 dark:text-pink-400" />
-                    <span>WebDAV 适合多设备同步；JSON 文件适合离线保存和迁移。</span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <ArrowLeftRight className="mt-1 h-4 w-4 shrink-0 text-pink-600 dark:text-pink-400" />
-                    <span>恢复和导入默认智能合并，不会覆盖本地更新的记录。</span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <ShieldCheck className="mt-1 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                    <span>数据只写入你选择的目录或服务器，不经过第三方中转。</span>
-                  </li>
-                  <li className="flex items-start gap-2.5">
-                    <ImageIcon className="mt-1 h-4 w-4 shrink-0 text-pink-600 dark:text-pink-400" />
-                    <span>
-                      归档图片（头像 / 收藏封面的字节）只随本地目录备份写进 images/ 目录，不进 WebDAV 与 JSON。
-                    </span>
-                  </li>
-                </ul>
-              </aside>
+              <h3 className="text-sm font-semibold text-gray-950 dark:text-neutral-100">
+                备份说明
+              </h3>
+              <ul className="mt-4 space-y-3 text-sm leading-6 text-gray-600 dark:text-neutral-300">
+                <li className="flex items-start gap-2.5">
+                  <CheckCircle2 className="mt-1 h-4 w-4 shrink-0 text-pink-600 dark:text-pink-400" />
+                  <span>WebDAV 适合多设备同步；JSON 文件适合离线保存和迁移。</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <ArrowLeftRight className="mt-1 h-4 w-4 shrink-0 text-pink-600 dark:text-pink-400" />
+                  <span>恢复和导入默认智能合并，不会覆盖本地更新的记录。</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <ShieldCheck className="mt-1 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span>数据只写入你选择的目录或服务器，不经过第三方中转。</span>
+                </li>
+                <li className="flex items-start gap-2.5">
+                  <ImageIcon className="mt-1 h-4 w-4 shrink-0 text-pink-600 dark:text-pink-400" />
+                  <span>
+                    归档图片（头像 / 收藏封面的字节）只随本地目录备份写进 images/ 目录，不进 WebDAV
+                    与 JSON。
+                  </span>
+                </li>
+              </ul>
+            </aside>
           </div>
         </div>
       </div>
 
-      {showBackupDialog && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 py-8"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setShowBackupDialog(false);
-          }}
-        >
-          <div
-            ref={backupDialogRef}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="backup-mode-title"
-            aria-describedby="backup-mode-description"
-            className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-neutral-900"
-          >
-            <div className="flex items-start justify-between gap-4 border-b border-gray-100 px-5 py-4 dark:border-neutral-800">
-              <div>
-                <h3
-                  id="backup-mode-title"
-                  className="text-lg font-semibold text-gray-950 dark:text-neutral-100"
-                >
-                  选择备份模式
-                </h3>
-                <p
-                  id="backup-mode-description"
-                  className="mt-1 text-sm leading-6 text-gray-600 dark:text-neutral-400"
-                >
-                  多设备使用推荐双向同步；强制覆盖会替换远端文件。
-                </p>
-              </div>
-              <button
-                ref={closeDialogButtonRef}
-                type="button"
-                onClick={() => setShowBackupDialog(false)}
-                aria-label="关闭备份模式选择"
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="space-y-3 p-5">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowBackupDialog(false);
-                  handleBidirectionalSync();
-                }}
-                className="flex w-full items-start gap-3 rounded-xl border border-pink-200 bg-pink-50 p-4 text-left transition-colors hover:border-pink-300 hover:bg-pink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500 focus-visible:ring-offset-2 dark:border-pink-500/30 dark:bg-pink-500/10 dark:hover:bg-pink-500/15 dark:focus-visible:ring-offset-neutral-900"
-              >
-                <ArrowLeftRight className="mt-0.5 h-5 w-5 shrink-0 text-pink-600 dark:text-pink-400" />
-                <span>
-                  <span className="block font-semibold text-pink-900 dark:text-pink-200">
-                    双向同步
-                    <span className="ml-2 rounded-full bg-pink-600 px-2 py-0.5 text-[11px] font-medium text-white dark:bg-pink-500">
-                      推荐
-                    </span>
-                  </span>
-                  <span className="mt-1 block text-xs leading-5 text-pink-800 dark:text-pink-200">
-                    先拉取远端数据并智能合并，再将最新数据推送回去，适合多设备使用。
-                  </span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setShowBackupDialog(false);
-                  handleBackup();
-                }}
-                className="flex w-full items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-left transition-colors hover:border-amber-300 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 dark:border-amber-500/30 dark:bg-amber-500/10 dark:hover:bg-amber-500/15 dark:focus-visible:ring-offset-neutral-900"
-              >
-                <CloudUpload className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-400" />
-                <span>
-                  <span className="block font-semibold text-amber-900 dark:text-amber-200">
-                    强制覆盖远端
-                  </span>
-                  <span className="mt-1 block text-xs leading-5 text-amber-800 dark:text-amber-200">
-                    直接用本地数据替换远端文件。仅在确认本地数据最新时使用。
-                  </span>
-                </span>
-              </button>
-            </div>
+      <Modal
+        open={showBackupDialog}
+        onClose={() => setShowBackupDialog(false)}
+        labelledBy="backup-mode-title"
+        describedBy="backup-mode-description"
+        closeLabel="关闭备份模式选择"
+        size="md"
+        overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 py-8"
+        panelClassName="relative w-full overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-neutral-900"
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-gray-100 px-5 py-4 pr-14 dark:border-neutral-800">
+          <div>
+            <h3
+              id="backup-mode-title"
+              className="text-lg font-semibold text-gray-950 dark:text-neutral-100"
+            >
+              选择备份模式
+            </h3>
+            <p
+              id="backup-mode-description"
+              className="mt-1 text-sm leading-6 text-gray-600 dark:text-neutral-400"
+            >
+              多设备使用推荐双向同步；强制覆盖会替换远端文件。
+            </p>
           </div>
         </div>
-      )}
+
+        <div className="space-y-3 p-5">
+          <button
+            type="button"
+            onClick={() => {
+              setShowBackupDialog(false);
+              handleBidirectionalSync();
+            }}
+            className="flex w-full items-start gap-3 rounded-xl border border-pink-200 bg-pink-50 p-4 text-left transition-colors hover:border-pink-300 hover:bg-pink-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500 focus-visible:ring-offset-2 dark:border-pink-500/30 dark:bg-pink-500/10 dark:hover:bg-pink-500/15 dark:focus-visible:ring-offset-neutral-900"
+          >
+            <ArrowLeftRight className="mt-0.5 h-5 w-5 shrink-0 text-pink-600 dark:text-pink-400" />
+            <span>
+              <span className="block font-semibold text-pink-900 dark:text-pink-200">
+                双向同步
+                <span className="ml-2 rounded-full bg-pink-600 px-2 py-0.5 text-[11px] font-medium text-white dark:bg-pink-500">
+                  推荐
+                </span>
+              </span>
+              <span className="mt-1 block text-xs leading-5 text-pink-800 dark:text-pink-200">
+                先拉取远端数据并智能合并，再将最新数据推送回去，适合多设备使用。
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShowBackupDialog(false);
+              handleBackup();
+            }}
+            className="flex w-full items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-left transition-colors hover:border-amber-300 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 focus-visible:ring-offset-2 dark:border-amber-500/30 dark:bg-amber-500/10 dark:hover:bg-amber-500/15 dark:focus-visible:ring-offset-neutral-900"
+          >
+            <CloudUpload className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-400" />
+            <span>
+              <span className="block font-semibold text-amber-900 dark:text-amber-200">
+                强制覆盖远端
+              </span>
+              <span className="mt-1 block text-xs leading-5 text-amber-800 dark:text-amber-200">
+                直接用本地数据替换远端文件。仅在确认本地数据最新时使用。
+              </span>
+            </span>
+          </button>
+        </div>
+      </Modal>
     </main>
   );
 };

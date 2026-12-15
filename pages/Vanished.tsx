@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowDownUp,
-  BadgeCheck,
-  Check,
   CheckSquare,
   ChevronDown,
   ExternalLink,
@@ -13,13 +11,11 @@ import {
   List,
   RefreshCw,
   RotateCcw,
-  Search,
   Square,
   Trash2,
   X,
 } from "lucide-react";
 import toast from "react-hot-toast";
-import { archiveAvatar, archiveCover, createAssetObjectUrl } from "../utils/assetArchive";
 import {
   deleteCollectionArchiveResources,
   deleteCollectionArchives,
@@ -38,14 +34,30 @@ import {
   restoreVanishArchiveItems,
 } from "../utils/db";
 import { isInvalidatedResource } from "../utils/favVanishedDiff";
-import { formatInteractionDuration } from "../utils/interactionQuery";
-import { NameHistoryPopover } from "../components/NameHistoryPopover";
-import { PLACEHOLDER_COVER_PATH, sourceUrlFromAssetId } from "../utils/imageUrl";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { Modal } from "../components/Modal";
+import { formatDate, formatDateTimeMinutes } from "../utils/format";
 import {
-  FOLLOWING_STATUS_LABEL,
-  buildLocalNameTimeline,
-  resolveDisplayNameInfo,
-} from "../utils/followingQuery";
+  SEARCH_INPUT_FIELD_CLASS,
+  SEARCH_INPUT_PILL_CLASS,
+  SearchInput,
+} from "../components/SearchInput";
+import { FilterListItem } from "../components/FilterListItem";
+import { SortMenu } from "../components/SortMenu";
+import { NameTimeline, VanishedCard } from "../components/vanished/archiveCards";
+import {
+  REASONS,
+  SOURCES,
+  buildSnapshotRows,
+  copyBvid,
+  getArchiveDisplayTime,
+} from "../components/vanished/archiveModel";
+import {
+  CollectionArchiveCard,
+  VanishedFollowingRow,
+  snapshotAsFollowing,
+} from "../components/vanished/followingArchiveCards";
+import { PLACEHOLDER_COVER_PATH } from "../utils/imageUrl";
 import {
   VANISH_ARCHIVE_REASON_LABEL,
   VANISH_KIND_LABEL,
@@ -69,986 +81,6 @@ import type {
   VanishArchiveSource,
 } from "../utils/types";
 
-const SOURCES: VanishArchiveSource[] = ["favorites", "collections", "following", "interactions"];
-
-/** 原因筛选项顺序：先"内容真的没了"，再"只是不再属于你"，最后"人还在但改过名" */
-const REASONS: VanishArchiveReason[] = [
-  "removed_by_uploader",
-  "removed_by_other",
-  "content_deleted",
-  "content_hidden",
-  "collection_removed",
-  "unfavorited",
-  "account_gone",
-  "renamed",
-  "unknown",
-];
-
-/**
- * 原因角标配色。
- *
- * 每个原因一个语义色，而不是"内容类一个灰、其余一个蓝"——后者会让
- * 「UP 主删除」和「其他原因删除」在页面上完全分不出来，而这两件事性质不同。
- * 冷色＝内容消失，暖色＝归属变化或无从判定。
- */
-const REASON_BADGE_CLASS: Record<VanishArchiveReason, string> = {
-  removed_by_uploader: "bg-rose-600/90 text-white",
-  removed_by_other: "bg-orange-600/90 text-white",
-  content_deleted: "bg-gray-800/90 text-white",
-  content_hidden: "bg-slate-600/90 text-white",
-  collection_removed: "bg-sky-600/90 text-white",
-  unfavorited: "bg-teal-600/90 text-white",
-  unknown: "bg-amber-500/90 text-white",
-  // 改过曾用名 ≠ 消失。用中性灰蓝，避免和"内容没了"的暖色混淆
-  renamed: "bg-indigo-500/90 text-white",
-  // 账号注销也是明确状态，用中性灰，与「原因不明」的琥珀色区分
-  account_gone: "bg-gray-500/90 text-white",
-};
-
-/**
- * 内容**可能仍然可访问**的原因。
- *
- * 决定标题要不要给链接：档案里大部分条目已经查不到了，点开只会看到一个错误页，
- * 那种链接是纯噪音。只有这几类有理由仍然可访问——「已移出合集」探测证明稿件还在、
- * 「已取消收藏」是你自己取消的、以及标题占位但 B 站没给删除标记的。
- */
-const POSSIBLY_REACHABLE: ReadonlySet<VanishArchiveReason> = new Set([
-  "collection_removed",
-  "unfavorited",
-]);
-
-const formatDateTime = (timestamp: number): string => {
-  const date = new Date(timestamp);
-  const pad = (value: number) => `${value}`.padStart(2, "0");
-  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()} ${pad(
-    date.getHours(),
-  )}:${pad(date.getMinutes())}`;
-};
-
-const formatDate = (timestamp: number): string => {
-  const date = new Date(timestamp);
-  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
-};
-
-/**
- * 档案卡片上显示的“内容自身时间”。
- *
- * 卡片原来显示 `vanishedAt`（首次判定消失时间），但同一批归档的条目会全部相同，
- * 看起来就是“日期都一样、顺序乱了”。这里改用快照里的 `pubtime`（发布时间），
- * 退而求其次用 `fav_time`；两者都没有才显示「时间未知」。
- * 归档时间仍保留在 tooltip / 详情里。
- */
-const getArchiveDisplayTime = (
-  item: VanishArchiveItem,
-): { at: number; label: "发布时间" | "收藏时间" } | null => {
-  const snapshot =
-    item.item && typeof item.item === "object" && !Array.isArray(item.item)
-      ? (item.item as Record<string, unknown>)
-      : null;
-  if (!snapshot) return null;
-
-  const pubtime = Number(snapshot.pubtime ?? snapshot.pubdate);
-  if (Number.isFinite(pubtime) && pubtime > 0) {
-    return { at: pubtime * 1000, label: "发布时间" };
-  }
-  const favTime = Number(snapshot.fav_time);
-  if (Number.isFinite(favTime) && favTime > 0) {
-    return { at: favTime * 1000, label: "收藏时间" };
-  }
-  return null;
-};
-
-/**
- * 快照字段的中文名。
- *
- * 详情默认只展示这张表里认识的字段——直接把整个对象 `JSON.stringify` 摊给用户，
- * 结果是一屏 `"ogv": null`、`"ugc": {...}`、`media_list_link: "bilibili://..."`，
- * 用户看完也不知道这条档案到底存了什么。原始 JSON 仍然保留，但收进可展开区。
- */
-const SNAPSHOT_FIELD_LABELS: Record<string, string> = {
-  title: "标题",
-  firstTitle: "首次记录的标题",
-  bvid: "BV 号",
-  bv_id: "BV 号",
-  aid: "AV 号",
-  id: "内容 ID",
-  mid: "UID",
-  uname: "昵称",
-  name: "昵称",
-  sign: "签名",
-  author_name: "UP 主",
-  authorName: "UP 主",
-  author_mid: "UP 主 UID",
-  authorMid: "UP 主 UID",
-  duration: "时长",
-  pubdate: "投稿时间",
-  pubtime: "发布时间",
-  fav_time: "收藏时间",
-  interactedAt: "互动时间",
-  firstSeenAt: "首次记录时间",
-  lastSeenAt: "最近观测时间",
-  lastSeenOnlineAt: "最后一次出现在列表",
-  unlistedDetectedAt: "发现掉出列表",
-  endedDetectedAt: "判定互动结束",
-  collection_id: "合集 ID",
-  folder_id: "收藏夹 ID",
-  index: "在列表中的位置",
-  collectionName: "合集名称",
-  folderName: "收藏夹名称",
-  attr: "失效标记",
-  invalidatedKind: "失效类型",
-  invalidatedAt: "首次观测到失效",
-  recoverdAt: "恢复时间",
-  recoveredAt: "恢复时间",
-  recoverySource: "恢复来源",
-  status: "关注状态",
-  coins: "投币数",
-  state: "互动状态",
-  type: "互动类型",
-  cover: "封面地址",
-  coverAssetId: "封面归档 ID",
-  face: "头像地址",
-  avatarAssetId: "头像归档 ID",
-  media_count: "收藏夹内数量",
-};
-
-/** 这些字段是内部实现细节，对用户没有意义，即使有值也不展示 */
-const SNAPSHOT_FIELD_HIDDEN = new Set([
-  "ogv",
-  "ugc",
-  "season",
-  "media_list_link",
-  "cnt_info",
-  "upper",
-  "is_invalid",
-  "goto",
-  "ctime",
-  "mtime",
-  "pubtime_show",
-  "fav_state",
-  "media_id",
-  "link",
-  "jump_link",
-]);
-
-/** 看起来像时间戳的字段：值是秒或毫秒级整数时按日期渲染 */
-const TIME_FIELD_RE = /(_time|At|pubdate|pubtime)$/;
-
-const isTimestampField = (key: string): boolean =>
-  TIME_FIELD_RE.test(key) || key === "pubdate";
-
-const formatSnapshotValue = (key: string, value: unknown): string => {
-  if (value === null || value === undefined || value === "") return "";
-  if (typeof value === "boolean") return value ? "是" : "否";
-  if (typeof value === "number") {
-    // 时长单独格式化：原始秒数对用户没有意义
-    if (key === "duration") return formatInteractionDuration(value);
-    if (isTimestampField(key) && value > 1_000_000_000) {
-      // 秒级时间戳需要先乘 1000；毫秒级已经够大，直接格式化
-      const ms = value < 1_000_000_000_000 ? value * 1000 : value;
-      return formatDateTime(ms);
-    }
-    return String(value);
-  }
-  if (typeof value === "string") {
-    if (isTimestampField(key) && /^\d{10,13}$/.test(value)) {
-      const num = Number(value);
-      const ms = num < 1_000_000_000_000 ? num * 1000 : num;
-      return formatDateTime(ms);
-    }
-    return value;
-  }
-  if (Array.isArray(value)) return `${value.length} 项`;
-  return "";
-};
-
-/**
- * 把快照整理成"认识且非空"的字段列表。
- *
- * 返回空数组说明快照为空或全是未知字段——调用方据此退回原始 JSON 展示。
- */
-const buildSnapshotRows = (
-  snapshot: unknown,
-): Array<{ label: string; value: string; href?: string }> => {
-  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return [];
-  const record = snapshot as Record<string, unknown>;
-  const rows: Array<{ label: string; value: string; href?: string }> = [];
-  const folderId = Number(record.folder_id);
-  const collectionId = Number(record.collection_id);
-  for (const [key, raw] of Object.entries(record)) {
-    // B站同一稿件会同时返回 bvid 和 bv_id，两个字段值相同；只展示一次。
-    if (key === "bv_id" && record.bvid) continue;
-    const label = SNAPSHOT_FIELD_LABELS[key];
-    if (!label || SNAPSHOT_FIELD_HIDDEN.has(key)) continue;
-    const value = formatSnapshotValue(key, raw);
-    if (!value) continue;
-    let href: string | undefined;
-    if (
-      (key === "folder_id" || key === "folderName") &&
-      Number.isSafeInteger(folderId) &&
-      folderId > 0
-    ) {
-      href = `/favorites?folder=${folderId}`;
-    } else if (
-      (key === "collection_id" || key === "collectionName") &&
-      Number.isSafeInteger(collectionId) &&
-      collectionId > 0
-    ) {
-      href = `/collections?collection=${collectionId}`;
-    }
-    rows.push({ label, value, href });
-  }
-  return rows;
-};
-
-const copyBvid = async (item: VanishArchiveItem): Promise<void> => {
-  if (!item.bvid) {
-    toast.error("这条档案没有 BV 号");
-    return;
-  }
-  try {
-    await navigator.clipboard.writeText(item.bvid);
-    toast.success(`已复制 ${item.bvid}`);
-  } catch (error) {
-    console.error("复制 BV 号失败:", error);
-    toast.error("复制失败，请检查剪贴板权限");
-  }
-};
-
-/**
- * 档案配图。
- *
- * 视频类用 16:9 封面；关注类用**居中的圆形头像**——账号头像本身是方的，
- * 硬塞进 16:9 里会被裁掉大半张脸（用户反馈"头像显示不完整、不好看"）。
- */
-const ArchiveCover = ({ item, avatar = false }: { item: VanishArchiveItem; avatar?: boolean }) => {
-  const [assetUrl, setAssetUrl] = useState<string | null>(null);
-  const assetId = item.coverAssetId;
-  // `cover` 可能已被 B站占位图覆盖，但 asset id 里还保留原始 pathname。
-  const sourceUrl = sourceUrlFromAssetId(assetId);
-
-  useEffect(() => {
-    let active = true;
-    let created: string | null = null;
-
-    if (assetId) {
-      createAssetObjectUrl(assetId)
-        .then(async (url) => {
-          if (url) {
-            if (!active) {
-              URL.revokeObjectURL(url);
-              return;
-            }
-            created = url;
-            setAssetUrl(url);
-            return;
-          }
-          // 本地字节被清过：先从 asset id 反推的原始地址补归档，再重新读取。
-          if (!sourceUrl) return;
-          try {
-            const archive = assetId.startsWith("avatar:") ? archiveAvatar : archiveCover;
-            await archive(sourceUrl);
-            const repaired = await createAssetObjectUrl(assetId);
-            if (!repaired) return;
-            if (!active) {
-              URL.revokeObjectURL(repaired);
-              return;
-            }
-            created = repaired;
-            setAssetUrl(repaired);
-          } catch {
-            // 原图也已失效时保持远程/占位图
-          }
-        })
-        .catch(() => undefined);
-    } else {
-      setAssetUrl(null);
-    }
-
-    return () => {
-      active = false;
-      if (created) URL.revokeObjectURL(created);
-    };
-  }, [assetId, sourceUrl]);
-
-  const remote = sourceUrl ?? (item.cover ? item.cover.replace(/^http:/, "https:") : "");
-  const source = assetUrl ?? (remote || `https://i0.hdslb.com${PLACEHOLDER_COVER_PATH}`);
-  const onError = (event: React.SyntheticEvent<HTMLImageElement>) => {
-    const image = event.currentTarget;
-    const fallback = `https://i0.hdslb.com${PLACEHOLDER_COVER_PATH}`;
-    if (!image.src.startsWith(fallback)) image.src = fallback;
-  };
-
-  if (avatar) {
-    return (
-      <div className="flex h-40 w-full shrink-0 items-center justify-center bg-gradient-to-b from-gray-50 to-gray-100 dark:from-neutral-800 dark:to-neutral-900">
-        <img
-          src={source}
-          alt=""
-          loading="lazy"
-          className="h-24 w-24 rounded-full object-cover ring-2 ring-white dark:ring-neutral-700"
-          onError={onError}
-        />
-      </div>
-    );
-  }
-
-  return (
-    <div className="aspect-video w-full shrink-0 overflow-hidden bg-gray-100 dark:bg-neutral-800">
-      <img
-        src={source}
-        alt=""
-        loading="lazy"
-        className="h-full w-full object-cover"
-        onError={onError}
-      />
-    </div>
-  );
-};
-
-const VanishedCard = ({
-  item,
-  following,
-  folderLabel,
-  selected,
-  managing,
-  onToggleSelect,
-  onOpen,
-  onRestore,
-}: {
-  item: VanishArchiveItem;
-  following?: FollowingItem;
-  /** 「收藏夹：xxx」，仅收藏类条目有值；同一 BV 在多个夹子时用来区分重复条目 */
-  folderLabel?: string | null;
-  selected: boolean;
-  managing: boolean;
-  onToggleSelect: () => void;
-  onOpen: () => void;
-  onRestore: () => void;
-}) => {
-  // 关注类通常不给"原因"角标（注销本身就是状态，硬套一个「原因不明」是噪音）。
-  // 但 `renamed` 例外：那个账号**还在**，不给角标用户会以为它注销了。
-  const showReason = item.kind !== "following" || item.reason === "renamed";
-  const isFollowing = item.kind === "following";
-  const displayTitle = item.title?.trim() || (isFollowing ? `UID ${item.sourceId}` : "（标题未知）");
-  // 卡片上的"改过 N 次名"同样要能从快照回退——源记录不在时它仍然是有效信息
-  const nameSource = following ?? snapshotAsFollowing(item) ?? undefined;
-  const formerNames = Math.max(0, (nameSource?.nameHistory?.length ?? 0) - 1);
-  // 时长优先读顶层字段（v11 起提为一等字段），读不到才回退快照——
-  // 历史档案的快照里 duration 可能已被 B 站返回的 0 覆盖
-  const duration = isFollowing
-    ? ""
-    : formatInteractionDuration(item.duration ?? snapshotDuration(item));
-  // 卡片右下角展示内容自身时间（发布时间 → 收藏时间），归档时间放进 tooltip
-  const displayTime = isFollowing ? null : getArchiveDisplayTime(item);
-
-  // 只有"可能仍然可访问"的条目才给链接：其余点开只会看到错误页
-  const reachable =
-    POSSIBLY_REACHABLE.has(item.reason) ||
-    item.reason === "renamed" ||
-    item.invalidationUnproven === true;
-  const link = isFollowing
-    ? reachable
-      ? `https://space.bilibili.com/${item.sourceId}`
-      : ""
-    : reachable && item.bvid
-      ? `https://www.bilibili.com/video/${item.bvid}`
-      : "";
-
-  const titleNode = (
-    <h3
-      className={`m-0 line-clamp-2 min-h-10 text-sm leading-[1.4] ${
-        item.title?.trim() || !isFollowing
-          ? "text-gray-900 dark:text-neutral-100"
-          : "text-gray-400 dark:text-neutral-500"
-      }`}
-      title={displayTitle}
-    >
-      {link ? (
-        <a
-          href={link}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-inherit no-underline hover:text-pink-600 dark:hover:text-pink-400"
-          title="B 站上仍可访问，点击打开"
-        >
-          {displayTitle}
-        </a>
-      ) : (
-        displayTitle
-      )}
-    </h3>
-  );
-
-  return (
-    <article
-      className={`group flex flex-col overflow-hidden rounded-xl border bg-white transition-shadow hover:shadow-md dark:bg-neutral-900 ${
-        selected
-          ? "border-pink-400 ring-2 ring-pink-400/40 dark:border-pink-500"
-          : "border-gray-200 dark:border-neutral-800"
-      }`}
-    >
-      <div className="relative">
-        <button
-          type="button"
-          onClick={onOpen}
-          className="block w-full text-left"
-          title="查看存了什么 · 可恢复"
-        >
-          <ArchiveCover item={item} avatar={isFollowing} />
-        </button>
-
-        {showReason ? (
-          <span
-            className={`absolute left-2 top-2 rounded px-1.5 py-0.5 text-xs font-medium ${
-              REASON_BADGE_CLASS[item.reason] ?? REASON_BADGE_CLASS.unknown
-            }`}
-            title={`判定时间：${formatDateTime(item.probeAttemptedAt ?? item.vanishedAt)}${
-              item.probeError ? `\n探测失败：${item.probeError}` : ""
-            }`}
-          >
-            {VANISH_ARCHIVE_REASON_LABEL[item.reason]}
-          </span>
-        ) : null}
-
-        {/* 失效未经证实的标记：只用标题占位文案判断出来的条目。
-            它们仍然保留（宁可多留），但必须让用户知道"这条没证据"。 */}
-        {item.invalidationUnproven ? (
-          <span
-            className={`absolute left-2 rounded bg-amber-400/95 px-1.5 py-0.5 text-xs font-medium text-amber-950 ${
-              showReason ? "top-8" : "top-2"
-            }`}
-            title="只凭标题里的「已失效/已被删除」等占位文案判定，B 站没有给出明确的删除标记。稿件可能仍然可访问。"
-          >
-            未证实
-          </span>
-        ) : null}
-
-        {managing ? (
-          <button
-            type="button"
-            onClick={onToggleSelect}
-            aria-pressed={selected}
-            className="absolute right-2 top-2 flex items-center gap-1 rounded-md bg-white/95 px-1.5 py-1 text-xs font-medium text-gray-700 shadow-sm backdrop-blur-sm dark:bg-neutral-900/95 dark:text-neutral-200"
-          >
-            {selected ? (
-              <CheckSquare className="h-4 w-4 text-pink-600 dark:text-pink-400" />
-            ) : (
-              <Square className="h-4 w-4" />
-            )}
-            选中
-          </button>
-        ) : null}
-
-        {/* 时长压在封面右下角，与「互动记录」的卡片位置一致。
-            时长基本不会变，比标题更能说明"这是哪条内容"——标题会被占位文案覆盖。 */}
-        {duration ? (
-          <span className="pointer-events-none absolute bottom-1.5 right-1.5 rounded bg-black/70 px-1.5 py-0.5 text-xs tabular-nums text-white">
-            {duration}
-          </span>
-        ) : null}
-
-        {/* 悬浮只留「详情」一个动作。
-            「恢复」不在每张卡片上摆按钮——那是低频动作，它在详情弹窗和
-            管理模式里都有入口，铺满整屏只会让列表变吵。 */}
-        <div className="absolute inset-x-0 bottom-0 flex items-center justify-end bg-gradient-to-t from-black/75 via-black/40 to-transparent p-2 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-          <button
-            type="button"
-            onClick={onOpen}
-            className="inline-flex items-center gap-1 rounded-md bg-white/95 px-2 py-1 text-xs font-medium text-gray-700 shadow-sm backdrop-blur-sm transition-colors hover:bg-white hover:text-pink-600 dark:bg-neutral-900/95 dark:text-neutral-200 dark:hover:bg-neutral-900 dark:hover:text-pink-400"
-          >
-            详情
-          </button>
-        </div>
-      </div>
-
-      <div className="flex flex-1 flex-col p-3">
-        {isFollowing ? (
-          <>
-            {titleNode}
-            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-              <span className="rounded bg-gray-100 px-1.5 py-0.5 text-gray-600 dark:bg-neutral-800 dark:text-neutral-300">
-                {following ? FOLLOWING_STATUS_LABEL[following.status] : "已注销"}
-              </span>
-              <a
-                href={`https://space.bilibili.com/${item.sourceId}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="tabular-nums text-gray-400 no-underline hover:text-pink-600 dark:text-neutral-500 dark:hover:text-pink-400"
-              >
-                UID {item.sourceId}
-              </a>
-              {formerNames > 0 ? (
-                <span className="text-gray-400 dark:text-neutral-500">改过 {formerNames} 次名</span>
-              ) : null}
-            </div>
-          </>
-        ) : (
-          <>
-            {titleNode}
-            {item.authorName ? (
-              item.authorMid ? (
-                <a
-                  href={`https://space.bilibili.com/${item.authorMid}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="mt-1.5 line-clamp-1 text-xs text-gray-500 no-underline transition-colors hover:text-pink-600 dark:text-neutral-400 dark:hover:text-pink-400"
-                  title={`打开 ${item.authorName} 的 B 站空间`}
-                >
-                  {item.authorName}
-                </a>
-              ) : (
-                <p className="mt-1.5 line-clamp-1 text-xs text-gray-500 dark:text-neutral-400">
-                  {item.authorName}
-                </p>
-              )
-            ) : null}
-            {folderLabel ? (
-              <p
-                className="mt-1 line-clamp-1 text-[11px] text-gray-400 dark:text-neutral-500"
-                title={folderLabel}
-              >
-                {folderLabel}
-              </p>
-            ) : null}
-          </>
-        )}
-
-        <div className="mt-auto flex items-center justify-between gap-2 border-t border-gray-100 pt-2 text-xs text-gray-500 dark:border-neutral-800 dark:text-neutral-400">
-          {isFollowing ? (
-            <>
-              {/* 关注类的左下角是「访问空间」而不是归档时间——
-                  用户看到一张头像时想做的事就是去他的空间，而不是读时间 */}
-              <a
-                href={`https://space.bilibili.com/${item.sourceId}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex min-w-0 items-center gap-1 rounded px-1 py-0.5 text-pink-600 no-underline transition-colors hover:bg-pink-50 dark:text-pink-400 dark:hover:bg-pink-500/10"
-                title={`打开 UID ${item.sourceId} 的空间`}
-              >
-                <ExternalLink className="h-3 w-3 shrink-0" />
-                <span className="truncate">访问空间</span>
-              </a>
-              <span
-                className="shrink-0 tabular-nums text-gray-400 dark:text-neutral-500"
-                title={
-                  item.reason === "renamed"
-                    ? `最近一次改名：${formatDateTime(item.vanishedAt)}`
-                    : `归档时间：${formatDateTime(item.vanishedAt)}`
-                }
-              >
-                {item.reason === "renamed" ? "改名 " : ""}
-                {formatDate(item.vanishedAt)}
-              </span>
-            </>
-          ) : (
-            <>
-              {item.bvid ? (
-                <button
-                  type="button"
-                  onClick={() => void copyBvid(item)}
-                  className="min-w-0 truncate rounded px-1 py-0.5 text-left tabular-nums transition-colors hover:bg-gray-100 hover:text-pink-600 dark:hover:bg-neutral-800 dark:hover:text-pink-400"
-                  title={`复制 BV 号 ${item.bvid}`}
-                  aria-label={`复制 BV 号 ${item.bvid}`}
-                >
-                  {item.bvid}
-                </button>
-              ) : (
-                <span className="truncate text-gray-400 dark:text-neutral-500">无 BV 号</span>
-              )}
-              <span
-                className="shrink-0 tabular-nums text-gray-400 dark:text-neutral-500"
-                title={
-                  displayTime
-                    ? `${displayTime.label}：${formatDateTime(displayTime.at)} ｜ 归档时间：${formatDateTime(item.vanishedAt)}`
-                    : `内容时间未知 ｜ 归档时间：${formatDateTime(item.vanishedAt)}`
-                }
-              >
-                {displayTime ? formatDate(displayTime.at) : "时间未知"}
-              </span>
-            </>
-          )}
-        </div>
-      </div>
-    </article>
-  );
-};
-
-/** 关注类档案的改名链路。账号注销后这是唯一的追溯途径 */
-const NameTimeline = ({ following }: { following: FollowingItem }) => {
-  const timeline = useMemo(() => buildLocalNameTimeline(following), [following]);
-  if (timeline.length === 0) return null;
-
-  return (
-    <section>
-      <h3 className="text-sm font-semibold text-gray-800 dark:text-neutral-200">改名链路</h3>
-      <p className="mt-1 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">
-        本地观测到的名字变化。账号注销后这是唯一的追溯途径。
-      </p>
-      <ol className="mt-2 space-y-1">
-        {timeline.map((segment, index) => (
-          <li
-            key={`${segment.name}-${segment.from}-${index}`}
-            className="flex items-baseline justify-between gap-3 rounded-md bg-gray-50 px-2.5 py-1.5 text-xs dark:bg-neutral-800/60"
-          >
-            <span
-              className={
-                segment.isCurrent
-                  ? "min-w-0 truncate font-medium text-gray-800 dark:text-neutral-100"
-                  : "min-w-0 truncate text-gray-600 dark:text-neutral-300"
-              }
-              title={segment.name}
-            >
-              {segment.name}
-              {segment.isCurrent ? (
-                <span className="ml-1.5 text-pink-600 dark:text-pink-400">当前</span>
-              ) : null}
-            </span>
-            <span className="shrink-0 tabular-nums text-gray-400 dark:text-neutral-500">
-              {formatDate(segment.from)}
-              {segment.to ? ` – ${formatDate(segment.to)}` : " 起"}
-            </span>
-          </li>
-        ))}
-      </ol>
-    </section>
-  );
-};
-
-/**
- * 从快照里取出时长（秒）。
- *
- * 时长是**基本不变**的元数据，比标题更可靠（标题会被换成"已失效视频"占位文案），
- * 所以它值得直接显示在封面上——收藏夹与订阅合集的数据里一直有这个字段。
- */
-const snapshotDuration = (item: VanishArchiveItem): number => {
-  const snapshot = item.item;
-  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return 0;
-  const value = Number((snapshot as Record<string, unknown>).duration);
-  return Number.isFinite(value) && value > 0 ? value : 0;
-};
-
-/**
- * 从档案快照里取回关注记录，用于渲染改名链路。
- *
- * 为什么需要它：`nameHistory` 一直存在快照的 `item` 里，但页面原先只从**实时
- * `following` store** 里查改名记录。一旦源记录不在（比如清空浏览器数据后从备份
- * 恢复档案、或导入了别人的档案），改名链路就整段消失——而这恰恰是"最需要它"的场景：
- * 账号注销后，快照是唯一的追溯来源。所以实时查不到时必须回退到快照。
- */
-const snapshotAsFollowing = (item: VanishArchiveItem): FollowingItem | null => {
-  const snapshot = item.item;
-  if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot)) return null;
-  const record = snapshot as Record<string, unknown>;
-  if (!Array.isArray(record.nameHistory)) return null;
-  return snapshot as FollowingItem;
-};
-
-/**
- * 关注类档案的**行式**布局，与「关注列表」页保持一致的视觉语言。
- *
- * 为什么不用视频那种网格卡片：账号是"人"，不是"封面"。头像塞进 16:9 会被裁脸，
- * 而用户看一条关注记录时想知道的顺序是：这是谁 → 什么状态 → 简介 → 什么时候变的。
- * 横排一行正好承载这个顺序，也和关注列表页对得上。
- */
-const VanishedFollowingRow = ({
-  item,
-  following,
-  managing,
-  selected,
-  selectedFormerNameIndex,
-  onSelectFormerName,
-  onToggleSelect,
-  onOpen,
-}: {
-  item: VanishArchiveItem;
-  following?: FollowingItem;
-  managing: boolean;
-  selected: boolean;
-  /** 卡片当前展示第几个曾用名（仅已注销账号可切换） */
-  selectedFormerNameIndex?: number;
-  onSelectFormerName?: (index: number) => void;
-  onToggleSelect: () => void;
-  onOpen: () => void;
-}) => {
-  const [assetUrl, setAssetUrl] = useState<string | null>(null);
-  const assetId = item.coverAssetId;
-  const sourceUrl = sourceUrlFromAssetId(assetId);
-
-  useEffect(() => {
-    let active = true;
-    let created: string | null = null;
-    if (assetId) {
-      createAssetObjectUrl(assetId)
-        .then(async (url) => {
-          if (url) {
-            if (!active) {
-              URL.revokeObjectURL(url);
-              return;
-            }
-            created = url;
-            setAssetUrl(url);
-            return;
-          }
-          if (!sourceUrl) return;
-          try {
-            await archiveAvatar(sourceUrl);
-            const repaired = await createAssetObjectUrl(assetId);
-            if (!repaired) return;
-            if (!active) {
-              URL.revokeObjectURL(repaired);
-              return;
-            }
-            created = repaired;
-            setAssetUrl(repaired);
-          } catch {
-            // 原头像也失效时保持远程/占位图
-          }
-        })
-        .catch(() => undefined);
-    } else {
-      setAssetUrl(null);
-    }
-    return () => {
-      active = false;
-      if (created) URL.revokeObjectURL(created);
-    };
-  }, [assetId, sourceUrl]);
-
-  const source = following ?? snapshotAsFollowing(item) ?? undefined;
-  const formerNames = Math.max(0, (source?.nameHistory?.length ?? 0) - 1);
-  const status = source?.status ?? "gone";
-  // 名字和关注列表页用同一套解析：当前名 → 第三方曾用名 → UID 兜底。
-  // 之前直接用归档时的 `item.title`，注销账号常常是空的，才会显示「（从未记到昵称）」。
-  const displayInfo = source ? resolveDisplayNameInfo(source) : null;
-  const name = displayInfo?.name || item.title?.trim() || `UID ${item.sourceId}（名字未知）`;
-  const sign = (source?.sign ?? "").trim();
-  const avatar = assetUrl ?? sourceUrl ?? (item.cover ? item.cover.replace(/^http:/, "https:") : "");
-  // 曾用名**直接铺在卡片上**，不做浮层也不要点详情——
-  // 用户点开一条关注记录就是想知道"它以前叫什么"，多一步点击就失去意义
-  const formerNameList = Array.from(
-    new Set(
-      (source?.nameHistory ?? [])
-        .map((record) => (record.name ?? "").trim())
-        .filter((value) => value && value !== name),
-    ),
-  );
-  // 账号注销后空间页是 404，所以名字只在账号还在时给链接
-  const spaceUrl = status === "gone" ? "" : `https://space.bilibili.com/${item.sourceId}`;
-  const reachable = Boolean(spaceUrl);
-
-  const copyUid = async () => {
-    try {
-      await navigator.clipboard.writeText(item.sourceId);
-      toast.success(`已复制 UID ${item.sourceId}`);
-    } catch (error) {
-      console.error("复制 UID 失败:", error);
-      toast.error("复制失败，请检查剪贴板权限");
-    }
-  };
-
-  return (
-    <article
-      className={`relative flex gap-3 rounded-xl border bg-white p-3 transition-shadow hover:shadow-md dark:bg-neutral-900 ${
-        selected
-          ? "border-pink-400 ring-2 ring-pink-400/40 dark:border-pink-500"
-          : "border-gray-200 dark:border-neutral-800"
-      }`}
-    >
-      {managing ? (
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            onToggleSelect();
-          }}
-          aria-pressed={selected}
-          aria-label={selected ? "取消选中" : "选中这条档案"}
-          className="absolute right-2 top-2 flex items-center gap-1 rounded-md bg-white/95 px-1.5 py-1 text-xs font-medium text-gray-700 shadow-sm backdrop-blur-sm dark:bg-neutral-900/95 dark:text-neutral-200"
-        >
-          {selected ? (
-            <CheckSquare className="h-4 w-4 text-pink-600 dark:text-pink-400" />
-          ) : (
-            <Square className="h-4 w-4" />
-          )}
-          选中
-        </button>
-      ) : null}
-
-      {/* 头像列：头像 + 「复制 UID」按钮。与关注列表页同一套排布理由——
-          UID 位数不固定（8~16 位），放正文列不是挤走徽章就是换行 */}
-      <div className="flex w-16 shrink-0 flex-col items-center gap-2">
-        <img
-          src={avatar || `https://i0.hdslb.com${PLACEHOLDER_COVER_PATH}`}
-          alt=""
-          loading="lazy"
-          className="h-16 w-16 rounded-full object-cover"
-          onError={(event) => {
-            const image = event.currentTarget;
-            const fallback = `https://i0.hdslb.com${PLACEHOLDER_COVER_PATH}`;
-            if (!image.src.startsWith(fallback)) image.src = fallback;
-          }}
-        />
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            void copyUid();
-          }}
-          title={`复制 UID ${item.sourceId}`}
-          className="inline-flex w-full items-center justify-center rounded-md border border-gray-200 px-1 py-0.5 text-[10px] leading-4 whitespace-nowrap text-gray-500 transition-colors hover:border-pink-300 hover:text-pink-500 dark:border-neutral-700 dark:text-neutral-400 dark:hover:border-pink-500/50 dark:hover:text-pink-400"
-        >
-          复制 UID
-        </button>
-      </div>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          {/* 名字就是入口：和「关注列表」页一致，点名字直接跳空间。
-              注销账号的空间是 404，那种情况退回纯文本，不给死链。 */}
-          {reachable ? (
-            <a
-              href={spaceUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="min-w-0 truncate text-sm font-medium text-gray-900 no-underline transition-colors hover:text-pink-600 dark:text-neutral-100 dark:hover:text-pink-400"
-              title={`打开 ${name} 的空间`}
-            >
-              {name}
-            </a>
-          ) : (
-            <span
-              className="min-w-0 truncate text-sm font-medium text-gray-900 dark:text-neutral-100"
-              title={name}
-            >
-              {name}
-            </span>
-          )}
-          <span
-            className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${
-              item.reason === "renamed"
-                ? "bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-400"
-                : "bg-gray-100 text-gray-600 dark:bg-neutral-800 dark:text-neutral-300"
-            }`}
-          >
-            {item.reason === "renamed" ? "改过曾用名" : FOLLOWING_STATUS_LABEL[status]}
-          </span>
-          {/* 曾用名用**与关注列表页同一个组件**：只显示数量，点击展开浮层看名字。
-              已注销账号可以直接在浮层里点选，把卡片名字切换成曾用名。 */}
-          {source ? (
-            <NameHistoryPopover
-              item={source}
-              selectedFormerNameIndex={
-                selectedFormerNameIndex ??
-                (displayInfo?.inferred ? displayInfo.candidateIndex : undefined)
-              }
-              onSelectFormerName={status === "gone" ? onSelectFormerName : undefined}
-            />
-          ) : null}
-          {/* 认证图标：与关注列表页一致，用一个固定 14px 的图标表示，
-              完整头衔放悬停提示（文字长度不可控，放徽章会把整行挤换行） */}
-          {source?.officialVerifyDesc ? (
-            <span className="shrink-0 leading-none" title={source.officialVerifyDesc}>
-              <BadgeCheck className="h-3.5 w-3.5 text-blue-500" aria-hidden="true" />
-            </span>
-          ) : null}
-        </div>
-
-        <p
-          className={`mt-1.5 line-clamp-2 text-xs leading-5 ${
-            sign ? "text-gray-500 dark:text-neutral-400" : "text-gray-300 dark:text-neutral-600"
-          }`}
-          title={sign || undefined}
-        >
-          {sign || "这个人很神秘，什么都没有写"}
-        </p>
-
-        {/* 时间行的位置、字号、句式都与「关注列表」页一致（`日期 + 说明`，左对齐）。
-            之前放在右下角、还按类型换文案，同一列里会同时出现三种写法。 */}
-        <div className="mt-1.5 flex items-center justify-between gap-2">
-          <p className="text-xs text-gray-400 dark:text-neutral-500">
-            {formatDateTime(item.vanishedAt)}{" "}
-            {item.reason === "renamed" ? "最近改名" : "检测到注销"}
-          </p>
-          <button
-            type="button"
-            onClick={onOpen}
-            className="shrink-0 rounded-md border border-gray-200 px-2 py-0.5 text-[11px] text-gray-500 transition-colors hover:border-pink-300 hover:text-pink-500 dark:border-neutral-700 dark:text-neutral-400 dark:hover:border-pink-500/50 dark:hover:text-pink-400"
-          >
-            查看详情
-          </button>
-        </div>
-      </div>
-    </article>
-  );
-};
-
-const CollectionArchiveCard = ({
-  item,
-  onOpen,
-  onDelete,
-}: {
-  item: CollectionArchive;
-  onOpen: () => void;
-  onDelete: () => void;
-}) => {
-  const cover = item.cover?.trim();
-  return (
-    <article
-      className="group cursor-pointer overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm transition-shadow hover:shadow-md dark:border-neutral-800 dark:bg-neutral-900"
-      onClick={onOpen}
-    >
-      <div className="relative aspect-video overflow-hidden bg-gray-100 dark:bg-neutral-800">
-        {cover ? (
-          <img
-            src={cover.replace(/^http:/, "https:")}
-            alt={item.title || "合集封面"}
-            className="h-full w-full object-cover"
-            loading="lazy"
-            onError={(event) => {
-              event.currentTarget.src = PLACEHOLDER_COVER_PATH;
-            }}
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center text-gray-300 dark:text-neutral-600">
-            <Layers className="h-10 w-10" />
-          </div>
-        )}
-        <span
-          className={`absolute left-2.5 top-2.5 rounded-md px-2 py-1 text-xs font-medium text-white ${
-            item.reason === "collection_gone" ? "bg-amber-600/90" : "bg-sky-600/90"
-          }`}
-        >
-          {item.reason === "collection_gone" ? "已离开订阅" : "合集已失效"}
-        </span>
-        <button
-          type="button"
-          aria-label="删除合集本地备份"
-          title="删除本地备份"
-          onClick={(event) => {
-            event.stopPropagation();
-            onDelete();
-          }}
-          className="absolute right-2.5 top-2.5 rounded-md bg-black/45 p-1.5 text-white opacity-100 backdrop-blur-sm transition-all hover:bg-red-600 sm:opacity-0 sm:group-hover:opacity-100"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
-      </div>
-      <div className="p-4">
-        <h3 className="line-clamp-2 text-sm font-semibold leading-6 text-gray-900 dark:text-neutral-100">
-          {item.title?.trim() || `合集 ${item.id}`}
-        </h3>
-        <p className="mt-1.5 truncate text-xs text-gray-500 dark:text-neutral-400">
-          {item.upper?.name || "未知 UP 主"}
-        </p>
-        <p className="mt-2 text-xs text-gray-400 dark:text-neutral-500">
-          本地保存 {item.resourceCount || 0} 条 · {formatDate(item.archivedAt)} 归档
-        </p>
-      </div>
-    </article>
-  );
-};
-
 const VANISH_PAGE_SIZE = 48;
 
 /**
@@ -1059,12 +91,7 @@ const VANISH_PAGE_SIZE = 48;
  */
 const DELETE_CONFIRM_WAIT_SECONDS = 5;
 
-type SortKey =
-  | "pubtime_desc"
-  | "pubtime_asc"
-  | "vanished_desc"
-  | "vanished_asc"
-  | "title_asc";
+type SortKey = "pubtime_desc" | "pubtime_asc" | "vanished_desc" | "vanished_asc" | "title_asc";
 
 const SORTS: Array<{ key: SortKey; label: string }> = [
   { key: "pubtime_desc", label: "发布时间 新→旧" },
@@ -1081,18 +108,14 @@ const SORTS: Array<{ key: SortKey; label: string }> = [
  * 用户并没有筛掉任何东西，看到这句话只会困惑。尤其「订阅合集」来源：
  * 合集本地备份已经移到订阅合集页，这里空是正常的，需要说清楚。
  */
-const SOURCE_EMPTY_STATE: Record<
-  VanishArchiveSource,
-  { title: string; description: string }
-> = {
+const SOURCE_EMPTY_STATE: Record<VanishArchiveSource, { title: string; description: string }> = {
   favorites: {
     title: "还没有消失的收藏内容",
     description: "收藏的视频在 B 站失效、或从收藏夹里消失时，会先留档到这里。",
   },
   collections: {
     title: "还没有消失的合集内容",
-    description:
-      "整个合集从订阅目录消失、或合集里的视频被移除/失效时，会先留档到这里。",
+    description: "整个合集从订阅目录消失、或合集里的视频被移除/失效时，会先留档到这里。",
   },
   following: {
     title: "还没有关注账号的消失记录",
@@ -1113,7 +136,9 @@ const Vanished = () => {
   >([]);
   const [collectionDetailLoading, setCollectionDetailLoading] = useState(false);
   const [collectionDetailView, setCollectionDetailView] = useState<"grid" | "list">("grid");
-  const [collectionDeleteTarget, setCollectionDeleteTarget] = useState<CollectionArchive | null>(null);
+  const [collectionDeleteTarget, setCollectionDeleteTarget] = useState<CollectionArchive | null>(
+    null,
+  );
   const [collectionDeleting, setCollectionDeleting] = useState(false);
   const [collectionUndo, setCollectionUndo] = useState<{
     item: CollectionArchive;
@@ -1131,8 +156,6 @@ const Vanished = () => {
   const [reason, setReason] = useState<VanishArchiveReason | "all">("all");
   const [sort, setSort] = useState<SortKey>("pubtime_desc");
   /** 自定义排序下拉：原生 select 的菜单样式在不同浏览器里差异太大 */
-  const [isSortOpen, setIsSortOpen] = useState(false);
-  const sortMenuRef = useRef<HTMLDivElement>(null);
   const initialSourcePickedRef = useRef(false);
   /** 档案快照里没有对应关注记录时，名字切换只在本地生效（key = 档案 id） */
   const [archiveNameOverrides, setArchiveNameOverrides] = useState<Record<string, number>>({});
@@ -1232,17 +255,6 @@ const Vanished = () => {
   useEffect(() => {
     void load();
   }, [load]);
-
-  useEffect(() => {
-    if (!isSortOpen) return;
-    const handleClickOutside = (event: MouseEvent) => {
-      if (sortMenuRef.current && !sortMenuRef.current.contains(event.target as Node)) {
-        setIsSortOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", handleClickOutside);
-    return () => document.removeEventListener("mousedown", handleClickOutside);
-  }, [isSortOpen]);
 
   // 「已移出合集」只是换了个合集，内容仍在，不该计入消失统计
   const stats = useMemo(
@@ -1435,9 +447,7 @@ const Vanished = () => {
         .slice()
         .sort((a, b) => (a.title || a.sourceId).localeCompare(b.title || b.sourceId, "zh-CN"));
     }
-    return result
-      .slice()
-      .sort((a, b) => b.vanishedAt - a.vanishedAt || byDisplayTime(a, b, false));
+    return result.slice().sort((a, b) => b.vanishedAt - a.vanishedAt || byDisplayTime(a, b, false));
   }, [archive, keyword, reason, sort, source]);
 
   const visible = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
@@ -1453,12 +463,7 @@ const Vanished = () => {
     const needle = keyword.trim().toLowerCase();
     if (!needle) return collectionArchives;
     return collectionArchives.filter((item) => {
-      const haystack = [
-        item.title,
-        item.upper?.name,
-        String(item.id),
-        item.intro,
-      ]
+      const haystack = [item.title, item.upper?.name, String(item.id), item.intro]
         .join(" ")
         .toLowerCase();
       return haystack.includes(needle);
@@ -1586,7 +591,8 @@ const Vanished = () => {
     resetPaging();
   };
 
-  const allVisibleSelected = visible.length > 0 && visible.every((item) => selected.includes(item.id));
+  const allVisibleSelected =
+    visible.length > 0 && visible.every((item) => selected.includes(item.id));
   // 关注类**始终**走行式布局（与关注列表页一致），不管当前筛选是什么。
   // 之前只在"来源=关注列表"时走行式，混合视图下同一类记录会突然换成网格卡片，
   // 那是两套逻辑——用户明确反对这种做法。
@@ -1601,14 +607,6 @@ const Vanished = () => {
   const detailRows = detailItem ? buildSnapshotRows(detailItem.item) : [];
   const detailFolderId = detailItem ? folderIdFor(detailItem) : null;
   const detailFolderLabel = detailItem ? folderLabelFor(detailItem) : null;
-
-  /** 侧栏筛选按钮：与「互动记录」「关注列表」保持同一套样式与计数位置 */
-  const filterButtonClass = (active: boolean) =>
-    `mb-1 flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-      active
-        ? "bg-pink-50 text-pink-600 dark:bg-pink-500/10 dark:text-pink-400"
-        : "text-gray-600 hover:bg-gray-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
-    }`;
 
   return (
     <div className="ui-glass-scope flex h-screen">
@@ -1635,21 +633,18 @@ const Vanished = () => {
             来源
           </p>
           {SOURCES.map((value) => (
-            <button
+            <FilterListItem
               key={value}
-              type="button"
+              active={source === value}
               onClick={() => {
                 setSource(value);
                 resetPaging();
               }}
-              className={filterButtonClass(source === value)}
-            >
-              <span>{VANISH_SOURCE_LABEL[value]}</span>
-              <span className="text-xs text-gray-400 dark:text-neutral-500">
-                {stats.bySource[value] +
-                  (value === "collections" ? collectionArchives.length : 0)}
-              </span>
-            </button>
+              label={VANISH_SOURCE_LABEL[value]}
+              count={
+                stats.bySource[value] + (value === "collections" ? collectionArchives.length : 0)
+              }
+            />
           ))}
 
           {/* 原因只列出真实存在的，避免一屏的 0 */}
@@ -1658,37 +653,29 @@ const Vanished = () => {
               <p className="px-3 pb-1 pt-3 text-xs font-medium text-gray-400 dark:text-neutral-500">
                 原因
               </p>
-              <button
-                type="button"
+              <FilterListItem
+                active={reason === "all"}
                 onClick={() => {
                   setReason("all");
                   resetPaging();
                 }}
-                className={filterButtonClass(reason === "all")}
-              >
-                <span>全部原因</span>
-                <span className="text-xs text-gray-400 dark:text-neutral-500">
-                  {stats.total}
-                </span>
-              </button>
+                label="全部原因"
+                count={stats.total}
+              />
               {REASONS.map((value) => {
                 const count = stats.byReason[value];
                 if (count === 0) return null;
                 return (
-                  <button
+                  <FilterListItem
                     key={value}
-                    type="button"
+                    active={reason === value}
                     onClick={() => {
                       setReason(value);
                       resetPaging();
                     }}
-                    className={filterButtonClass(reason === value)}
-                  >
-                    <span className="truncate">{VANISH_ARCHIVE_REASON_LABEL[value]}</span>
-                    <span className="ml-2 shrink-0 text-xs text-gray-400 dark:text-neutral-500">
-                      {count}
-                    </span>
-                  </button>
+                    label={VANISH_ARCHIVE_REASON_LABEL[value]}
+                    count={count}
+                  />
                 );
               })}
             </>
@@ -1704,22 +691,28 @@ const Vanished = () => {
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1500px] px-6 py-5 lg:px-10">
           {/* 这个页面存在的理由必须写清楚：不写用户不知道它是干什么用的 */}
-          <div className="mb-5 flex items-start gap-3 rounded-xl border border-pink-100 bg-pink-50/60 p-4 text-xs leading-relaxed text-pink-700 dark:border-pink-500/20 dark:bg-pink-500/5 dark:text-pink-200">
-            <Inbox className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>
+          <details className="group mb-5 rounded-xl border border-pink-100 bg-pink-50/60 text-xs leading-relaxed text-pink-700 dark:border-pink-500/20 dark:bg-pink-500/5 dark:text-pink-200">
+            <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 [&::-webkit-details-marker]:hidden">
+              <Inbox className="h-4 w-4 shrink-0" />
+              <span className="font-medium">关于消失档案</span>
+              <ChevronDown className="ml-auto h-4 w-4 transition-transform group-open:rotate-180" />
+            </summary>
+            <div className="space-y-1 border-t border-pink-200/60 px-4 py-3 dark:border-pink-500/20">
               <p className="font-medium">
                 档案是内容消失后的唯一副本，图片字节只有「本地目录备份」才会一起保存。
               </p>
-              <p className="mt-1 text-pink-600/90 dark:text-pink-200/80">
+              <p className="text-pink-600/90 dark:text-pink-200/80">
                 收藏、订阅合集、关注与互动四处的内容一旦在 B 站查不到，快照就会留在这里；
                 点「恢复」可以把快照写回收藏夹 / 关注列表等原来的页面，档案条目本身保留。
               </p>
-              <p className="mt-1 text-pink-600/90 dark:text-pink-200/80">
-                标「未证实」的条目只凭标题里的占位文案判定，B 站没有给出明确的删除标记，稿件可能仍然可访问。
-                标「改过曾用名」的关注**并没有消失**——它进档案是因为曾用名在 B 站查不到，只有本地留了这一份。
+              <p className="text-pink-600/90 dark:text-pink-200/80">
+                标「未证实」的条目只凭标题里的占位文案判定，B
+                站没有给出明确的删除标记，稿件可能仍然可访问。
+                标「改过曾用名」的关注**并没有消失**——它进档案是因为曾用名在 B
+                站查不到，只有本地留了这一份。
               </p>
             </div>
-          </div>
+          </details>
 
           <div className="ui-filter-bar mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm md:flex-row md:items-center dark:border-neutral-800 dark:bg-neutral-900">
             <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
@@ -1730,86 +723,38 @@ const Vanished = () => {
             </h1>
 
             <div className="flex flex-wrap items-center gap-3">
-              <div className="relative flex w-72 max-w-full items-center rounded-full border border-gray-200 bg-gray-50 transition-all focus-within:border-pink-400 focus-within:bg-white dark:border-neutral-700 dark:bg-neutral-800 dark:focus-within:bg-neutral-800">
-                <Search className="ml-3.5 h-4 w-4 shrink-0 text-gray-400 dark:text-neutral-500" />
-                <input
-                  type="text"
-                  value={keyword}
-                  onChange={(event) => {
-                    setKeyword(event.target.value);
-                    resetPaging();
-                  }}
-                  placeholder="搜索标题、UP 主、BV 号…"
-                  className="min-w-0 flex-1 bg-transparent py-1.5 pl-2.5 pr-8 text-sm text-gray-700 placeholder-gray-400 focus:outline-none dark:text-neutral-100 dark:placeholder-neutral-500"
-                />
-                {keyword ? (
-                  <button
-                    type="button"
-                    aria-label="清空搜索"
-                    onClick={() => {
-                      setKeyword("");
-                      resetPaging();
-                    }}
-                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 hover:text-gray-600 dark:text-neutral-500 dark:hover:text-neutral-300"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                ) : null}
-              </div>
+              <SearchInput
+                className={`${SEARCH_INPUT_PILL_CLASS} w-72`}
+                inputClassName={SEARCH_INPUT_FIELD_CLASS}
+                value={keyword}
+                onChange={(value) => {
+                  setKeyword(value);
+                  resetPaging();
+                }}
+                onClear={() => {
+                  setKeyword("");
+                  resetPaging();
+                }}
+                placeholder="搜索标题、UP 主、BV 号…"
+                ariaLabel="搜索消失档案"
+              />
 
-              <div className="relative" ref={sortMenuRef}>
-                <button
-                  type="button"
-                  onClick={() => setIsSortOpen((open) => !open)}
-                  aria-haspopup="listbox"
-                  aria-expanded={isSortOpen}
-                  className={`flex items-center gap-1.5 rounded-full border bg-gray-50 py-1.5 pl-2.5 pr-2.5 text-sm transition-colors focus:outline-none dark:bg-neutral-800 ${
-                    isSortOpen
-                      ? "border-pink-400 text-pink-600 dark:border-pink-500/50 dark:text-pink-400"
-                      : "border-gray-200 text-gray-700 hover:border-pink-300 dark:border-neutral-700 dark:text-neutral-100 dark:hover:border-pink-500/50"
-                  }`}
-                >
-                  <ArrowDownUp className="h-3.5 w-3.5 text-gray-400 dark:text-neutral-500" />
-                  <span className="whitespace-nowrap">
-                    {SORTS.find((option) => option.key === sort)?.label ?? "排序"}
-                  </span>
-                  <ChevronDown
-                    className={`h-3.5 w-3.5 text-gray-400 transition-transform dark:text-neutral-500 ${
-                      isSortOpen ? "rotate-180" : ""
-                    }`}
+              <SortMenu
+                value={sort}
+                options={SORTS.map((option) => ({ value: option.key, label: option.label }))}
+                onChange={(value) => {
+                  setSort(value);
+                  resetPaging();
+                }}
+                ariaLabel="排序消失档案"
+                leadingIcon={
+                  <ArrowDownUp
+                    className="h-3.5 w-3.5 text-gray-400 dark:text-neutral-500"
+                    aria-hidden="true"
                   />
-                </button>
-
-                {isSortOpen ? (
-                  <div
-                    role="listbox"
-                    aria-label="排序方式"
-                    className="absolute right-0 z-40 mt-1.5 w-44 overflow-hidden rounded-xl border border-gray-200 bg-white py-1 shadow-lg dark:border-neutral-700 dark:bg-neutral-900"
-                  >
-                    {SORTS.map((option) => (
-                      <button
-                        key={option.key}
-                        type="button"
-                        role="option"
-                        aria-selected={option.key === sort}
-                        onClick={() => {
-                          setSort(option.key);
-                          setIsSortOpen(false);
-                          resetPaging();
-                        }}
-                        className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm transition-colors ${
-                          option.key === sort
-                            ? "bg-pink-50 font-medium text-pink-600 dark:bg-pink-500/10 dark:text-pink-400"
-                            : "text-gray-700 hover:bg-gray-50 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                        }`}
-                      >
-                        <span>{option.label}</span>
-                        {option.key === sort ? <Check className="h-4 w-4" /> : null}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
+                }
+                showCheck
+              />
 
               {stats.total > 0 ? (
                 <button
@@ -1999,9 +944,7 @@ const Vanished = () => {
             </button>
             <button
               type="button"
-              onClick={() =>
-                setDeleteConfirm(archive.filter((item) => selected.includes(item.id)))
-              }
+              onClick={() => setDeleteConfirm(archive.filter((item) => selected.includes(item.id)))}
               disabled={selected.length === 0 || isDeleting || isRestoring}
               className="rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-500/30 dark:text-red-400 dark:hover:bg-red-500/10"
             >
@@ -2013,121 +956,80 @@ const Vanished = () => {
 
       {/* 删除二次确认。档案是内容消失后的唯一副本，一次误点就是永久损失，
           所以这里必须挡一道，并明确告知"不可撤销"。 */}
-      {deleteConfirm ? (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !isDeleting) setDeleteConfirm(null);
-          }}
-        >
-          <div className="w-full max-w-md rounded-xl bg-white shadow-xl dark:bg-neutral-900">
-            <div className="p-5">
-              <h3 className="text-base font-bold text-gray-900 dark:text-neutral-100">
-                确认删除这 {deleteConfirm.length} 条档案？
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-gray-500 dark:text-neutral-400">
-                档案是内容消失后的唯一副本，删除后无法撤销、也无法从 B 站重新同步回来。
-                如果只是想让它从列表里消失，可以先用「导出当前结果」留一份。
-              </p>
-              <ul className="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-lg bg-gray-50 p-2 text-xs dark:bg-neutral-800/60">
-                {deleteConfirm.slice(0, 8).map((item) => (
-                  <li key={item.id} className="flex items-center gap-2">
-                    <span className="shrink-0 rounded bg-white px-1.5 py-0.5 text-gray-500 dark:bg-neutral-800 dark:text-neutral-400">
-                      {VANISH_SOURCE_LABEL[item.source]}
-                    </span>
-                    <span className="min-w-0 truncate text-gray-700 dark:text-neutral-200">
-                      {item.title?.trim() || item.bvid || item.sourceId}
-                    </span>
-                  </li>
-                ))}
-                {deleteConfirm.length > 8 ? (
-                  <li className="pt-1 text-gray-400 dark:text-neutral-500">
-                    还有 {deleteConfirm.length - 8} 条…
-                  </li>
-                ) : null}
-              </ul>
-              <p className="mt-3 text-xs leading-relaxed text-amber-600 dark:text-amber-400">
-                提示：从收藏 / 关注 / 互动当前状态实时派生的条目删掉后会再次出现——
-                只要源记录仍是"已失效"状态。这是预期行为。
-              </p>
-              {deleteWait > 0 ? (
-                <p className="mt-2 text-xs text-gray-400 dark:text-neutral-500">
-                  「确认删除」按钮将在 {deleteWait} 秒后可点击。
-                </p>
-              ) : null}
-            </div>
-            <div className="flex justify-end gap-2 border-t border-gray-100 p-4 dark:border-neutral-800">
-              <button
-                type="button"
-                onClick={() => setDeleteConfirm(null)}
-                disabled={isDeleting}
-                className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleDeleteSelected(deleteConfirm)}
-                disabled={isDeleting || deleteWait > 0}
-                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {isDeleting
-                  ? "删除中…"
-                  : deleteWait > 0
-                    ? `请稍候 ${deleteWait} 秒…`
-                    : `确认删除 ${deleteConfirm.length} 条`}
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <ConfirmDialog
+        open={deleteConfirm !== null}
+        onClose={() => setDeleteConfirm(null)}
+        onConfirm={() => {
+          if (deleteConfirm) void handleDeleteSelected(deleteConfirm);
+        }}
+        title={`确认删除这 ${deleteConfirm?.length ?? 0} 条档案？`}
+        description="档案是内容消失后的唯一副本，删除后无法撤销、也无法从 B 站重新同步回来。如果只是想让它从列表里消失，可以先用「导出当前结果」留一份。"
+        confirmLabel={
+          deleteWait > 0 ? `请稍候 ${deleteWait} 秒…` : `确认删除 ${deleteConfirm?.length ?? 0} 条`
+        }
+        pendingLabel="删除中…"
+        isPending={isDeleting}
+        confirmDisabled={deleteWait > 0}
+        labelledBy="vanished-delete-selected-title"
+        describedBy="vanished-delete-selected-desc"
+        zIndex={60}
+      >
+        <ul className="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-lg bg-gray-50 p-2 text-xs dark:bg-neutral-800/60">
+          {deleteConfirm?.slice(0, 8).map((item) => (
+            <li key={item.id} className="flex items-center gap-2">
+              <span className="shrink-0 rounded bg-white px-1.5 py-0.5 text-gray-500 dark:bg-neutral-800 dark:text-neutral-400">
+                {VANISH_SOURCE_LABEL[item.source]}
+              </span>
+              <span className="min-w-0 truncate text-gray-700 dark:text-neutral-200">
+                {item.title?.trim() || item.bvid || item.sourceId}
+              </span>
+            </li>
+          ))}
+          {(deleteConfirm?.length ?? 0) > 8 ? (
+            <li className="pt-1 text-gray-400 dark:text-neutral-500">
+              还有 {(deleteConfirm?.length ?? 0) - 8} 条…
+            </li>
+          ) : null}
+        </ul>
+        <p className="mt-3 text-xs leading-relaxed text-amber-600 dark:text-amber-400">
+          提示：从收藏 / 关注 / 互动当前状态实时派生的条目删掉后会再次出现——
+          只要源记录仍是"已失效"状态。这是预期行为。
+        </p>
+        {deleteWait > 0 ? (
+          <p className="mt-2 text-xs text-gray-400 dark:text-neutral-500">
+            「确认删除」按钮将在 {deleteWait} 秒后可点击。
+          </p>
+        ) : null}
+      </ConfirmDialog>
 
-      {collectionDeleteTarget ? (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !collectionDeleting) {
-              setCollectionDeleteTarget(null);
-            }
-          }}
-        >
-          <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl dark:bg-neutral-900">
-            <h3 className="text-lg font-bold text-gray-900 dark:text-neutral-100">
-              删除合集本地备份？
-            </h3>
-            <p className="mt-2 text-sm leading-6 text-gray-600 dark:text-neutral-300">
-              「{collectionDeleteTarget.title?.trim() || `合集 ${collectionDeleteTarget.id}`}」
-              的本地备份会被删除，不会取消你在 B 站的订阅，也不会影响合集本身。
-            </p>
-            <p className="mt-2 text-sm leading-6 text-gray-500 dark:text-neutral-400">
-              删除后会保留 5 秒撤销机会；超时后本地保存的视频条目也会一起清理。
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setCollectionDeleteTarget(null)}
-                disabled={collectionDeleting}
-                className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleDeleteCollectionArchive()}
-                disabled={collectionDeleting}
-                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {collectionDeleting ? "删除中…" : "确认删除"}
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <ConfirmDialog
+        open={collectionDeleteTarget !== null}
+        onClose={() => setCollectionDeleteTarget(null)}
+        onConfirm={() => void handleDeleteCollectionArchive()}
+        title="删除合集本地备份？"
+        description={
+          <>
+            「{collectionDeleteTarget?.title?.trim() || `合集 ${collectionDeleteTarget?.id ?? ""}`}
+            」的本地备份会被删除，不会取消你在 B 站的订阅，也不会影响合集本身。
+          </>
+        }
+        confirmLabel="确认删除"
+        pendingLabel="删除中…"
+        isPending={collectionDeleting}
+        labelledBy="vanished-delete-collection-title"
+        describedBy="vanished-delete-collection-desc"
+        zIndex={70}
+      >
+        <p className="mt-2 text-sm leading-6 text-gray-500 dark:text-neutral-400">
+          删除后会保留 5 秒撤销机会；超时后本地保存的视频条目也会一起清理。
+        </p>
+      </ConfirmDialog>
 
       {collectionUndo ? (
         <div className="fixed bottom-6 left-1/2 z-[80] flex -translate-x-1/2 items-center gap-3 rounded-xl bg-gray-900 px-4 py-3 text-sm text-white shadow-xl dark:bg-neutral-800">
           <span className="max-w-[16rem] truncate">
-            已删除「{collectionUndo.item.title?.trim() || `合集 ${collectionUndo.item.id}`}」的本地备份
+            已删除「{collectionUndo.item.title?.trim() || `合集 ${collectionUndo.item.id}`}
+            」的本地备份
           </span>
           <span className="text-xs text-gray-300">{collectionUndo.remaining} 秒</span>
           <button
@@ -2140,14 +1042,17 @@ const Vanished = () => {
         </div>
       ) : null}
 
-      {collectionDetail ? (
-        <div
-          className="fixed inset-0 z-[55] flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setCollectionDetail(null);
-          }}
-        >
-          <div className="flex max-h-[85vh] w-full max-w-5xl flex-col rounded-xl bg-white shadow-xl dark:bg-neutral-900">
+      <Modal
+        open={collectionDetail !== null}
+        onClose={() => setCollectionDetail(null)}
+        labelledBy="vanished-collection-detail-title"
+        hideCloseButton
+        zIndex={55}
+        size="5xl"
+        panelClassName="relative flex max-h-[85vh] w-full flex-col rounded-2xl bg-white shadow-xl dark:bg-neutral-900"
+      >
+        {collectionDetail ? (
+          <>
             <div className="flex items-start justify-between gap-3 border-b border-gray-100 p-5 dark:border-neutral-800">
               <div className="flex min-w-0 items-start gap-3">
                 <div className="h-16 w-24 shrink-0 overflow-hidden rounded-lg bg-gray-100 dark:bg-neutral-800">
@@ -2167,18 +1072,18 @@ const Vanished = () => {
                   )}
                 </div>
                 <div className="min-w-0">
-                  <h2 className="line-clamp-2 text-lg font-bold text-gray-900 dark:text-neutral-100">
+                  <h2
+                    id="vanished-collection-detail-title"
+                    className="line-clamp-2 text-lg font-bold text-gray-900 dark:text-neutral-100"
+                  >
                     {collectionDetail.title?.trim() || `合集 ${collectionDetail.id}`}
                   </h2>
                   <p className="mt-1 text-xs text-gray-500 dark:text-neutral-400">
-                    {collectionDetail.upper?.name || "未知 UP 主"} · 合集 ID{" "}
-                    {collectionDetail.id}
+                    {collectionDetail.upper?.name || "未知 UP 主"} · 合集 ID {collectionDetail.id}
                   </p>
                   <p className="mt-1 text-xs text-gray-400 dark:text-neutral-500">
-                    {collectionDetail.reason === "collection_gone"
-                      ? "已离开订阅"
-                      : "合集已失效"}{" "}
-                    · 归档于 {formatDate(collectionDetail.archivedAt)} · 本地保存{" "}
+                    {collectionDetail.reason === "collection_gone" ? "已离开订阅" : "合集已失效"} ·
+                    归档于 {formatDate(collectionDetail.archivedAt)} · 本地保存{" "}
                     {collectionDetail.resourceCount || 0} 条
                   </p>
                 </div>
@@ -2294,10 +1199,7 @@ const Vanished = () => {
               ) : (
                 <div className="mt-3 divide-y divide-gray-100 overflow-hidden rounded-lg border border-gray-100 dark:divide-neutral-800 dark:border-neutral-800">
                   {collectionDetailResources.map((resource) => (
-                    <div
-                      key={resource.id}
-                      className="flex items-center gap-3 px-3 py-2.5 text-sm"
-                    >
+                    <div key={resource.id} className="flex items-center gap-3 px-3 py-2.5 text-sm">
                       <div className="min-w-0 flex-1">
                         <p className="line-clamp-1 text-gray-800 dark:text-neutral-200">
                           {resource.title?.trim() || "（无标题）"}
@@ -2343,38 +1245,34 @@ const Vanished = () => {
                 关闭
               </button>
             </div>
-          </div>
-        </div>
-      ) : null}
+          </>
+        ) : null}
+      </Modal>
 
-      {detailItem ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setDetailItem(null);
-          }}
-        >
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl bg-white shadow-xl dark:bg-neutral-900">
-            <div className="flex items-start justify-between gap-3 border-b border-gray-100 p-5 dark:border-neutral-800">
+      <Modal
+        open={detailItem !== null}
+        onClose={() => setDetailItem(null)}
+        labelledBy="vanished-detail-title"
+        closeLabel="关闭详情"
+        size="2xl"
+        panelClassName="relative flex max-h-[85vh] w-full flex-col rounded-2xl bg-white shadow-xl dark:bg-neutral-900"
+      >
+        {detailItem ? (
+          <>
+            <div className="flex items-start justify-between gap-3 border-b border-gray-100 p-5 pr-12 dark:border-neutral-800">
               <div className="min-w-0">
-                <h2 className="line-clamp-2 text-lg font-bold text-gray-900 dark:text-neutral-100">
+                <h2
+                  id="vanished-detail-title"
+                  className="line-clamp-2 text-lg font-bold text-gray-900 dark:text-neutral-100"
+                >
                   {detailItem.title?.trim() || "（无标题）"}
                 </h2>
                 <p className="mt-1 text-xs text-gray-500 dark:text-neutral-400">
-                  {VANISH_SOURCE_LABEL[detailItem.source]} ·{" "}
-                  {VANISH_KIND_LABEL[detailItem.kind]} ·{" "}
+                  {VANISH_SOURCE_LABEL[detailItem.source]} · {VANISH_KIND_LABEL[detailItem.kind]} ·{" "}
                   {VANISH_ARCHIVE_REASON_LABEL[detailItem.reason]}
                   {detailItem.bvid ? ` · ${detailItem.bvid}` : ""}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setDetailItem(null)}
-                className="shrink-0 rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 dark:hover:bg-neutral-800"
-                aria-label="关闭详情"
-              >
-                <X className="h-4 w-4" />
-              </button>
             </div>
 
             <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5">
@@ -2382,7 +1280,7 @@ const Vanished = () => {
                 <div className="flex justify-between gap-3">
                   <dt className="text-gray-500 dark:text-neutral-400">判定消失时间</dt>
                   <dd className="tabular-nums text-gray-700 dark:text-neutral-200">
-                    {formatDateTime(detailItem.vanishedAt)}
+                    {formatDateTimeMinutes(detailItem.vanishedAt)}
                   </dd>
                 </div>
                 {detailFolderLabel ? (
@@ -2406,7 +1304,7 @@ const Vanished = () => {
                   <dt className="text-gray-500 dark:text-neutral-400">最近一次核查</dt>
                   <dd className="text-right tabular-nums text-gray-700 dark:text-neutral-200">
                     {detailItem.probeAttemptedAt
-                      ? formatDateTime(detailItem.probeAttemptedAt)
+                      ? formatDateTimeMinutes(detailItem.probeAttemptedAt)
                       : "从未记到"}
                     {detailItem.probeError ? (
                       <span className="ml-2 text-red-500">失败：{detailItem.probeError}</span>
@@ -2548,10 +1446,9 @@ const Vanished = () => {
                 </button>
               </div>
             </div>
-          </div>
-        </div>
-      ) : null}
-
+          </>
+        ) : null}
+      </Modal>
     </div>
   );
 };

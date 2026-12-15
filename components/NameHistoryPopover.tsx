@@ -5,6 +5,7 @@ import {
   buildThirdPartyNames,
   hasFormerNames,
 } from "../utils/followingQuery";
+import { formatDate } from "../utils/format";
 import type { FollowingItem } from "../utils/types";
 
 /**
@@ -26,13 +27,6 @@ import type { FollowingItem } from "../utils/types";
  * 挂到 `document.body` 后就不受卡片层叠上下文影响，位置按徽章的视口坐标夹取：
  * 右边放不下时自动向左移，下面放不下时改为向上展开，并限制最大高度内部滚动。
  */
-const formatDate = (timestamp?: number): string =>
-  timestamp
-    ? `${new Date(timestamp).getFullYear()}/${new Date(timestamp).getMonth() + 1}/${new Date(
-        timestamp,
-      ).getDate()}`
-    : "";
-
 /**
  * 第三方存档里名字可能很多（本地实测一个账号有 231 个），
  * 全部铺开会把浮层撑得比屏幕还高，所以默认只显示前 12 个。
@@ -156,10 +150,15 @@ export const NameHistoryPopover = ({
         >
           {timeline.length > 1 ? (
             <div className={thirdParty.length > 0 ? "mb-3" : ""}>
-              <p className="mb-2 font-medium text-gray-700 dark:text-neutral-200">本地观测到的改名</p>
+              <p className="mb-2 font-medium text-gray-700 dark:text-neutral-200">
+                本地观测到的改名
+              </p>
               <ul className="space-y-1.5">
                 {timeline.map((segment) => (
-                  <li key={`${segment.name}-${segment.from}`} className="flex justify-between gap-3">
+                  <li
+                    key={`${segment.name}-${segment.from}`}
+                    className="flex justify-between gap-3"
+                  >
                     <span
                       className={
                         segment.isCurrent

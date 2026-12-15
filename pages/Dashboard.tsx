@@ -4,16 +4,30 @@ import toast from "react-hot-toast";
 import { FileText, LayoutDashboard, LogIn, RefreshCw, X } from "lucide-react";
 import { DashboardSyncOverview } from "../components/DashboardSyncOverview";
 import {
-  formatPreviewCount,
-  StylePreviewSwitch,
-  type StylePreviewProps,
-} from "../components/StylePreviewSwitch";
+  DailyChangeChart,
+  DailyViewChart,
+  DailyViewLineChart,
+  STACK_ORDER,
+  STACK_TYPE,
+  TREND_CHART_HEIGHT,
+  TREND_SUMMARY_HEIGHT,
+  formatDayLabel,
+  HOUR_HEADER_HEIGHT,
+} from "../components/dashboard/dailyCharts";
+import { DailyViewHeatmap } from "../components/dashboard/heatmap";
+import {
+  HourSlotChart,
+  ProportionBar,
+  formatReportDuration,
+} from "../components/dashboard/reportCharts";
+import { HistoryReportModal } from "../components/dashboard/HistoryReportModal";
+import { formatCount } from "../utils/format";
 import {
   FOLLOWING_LAST_SYNC,
   HISTORY_LAST_SYNC,
   FAVORITES_LAST_SYNC,
   FAVORITES_LAST_FULL_SYNC,
-  FOLLOWING_SYNC_INTERVAL,
+  INTERACTIONS_LAST_SYNC,
   FOLLOWING_SYNC_PROGRESS,
   FAVORITE_FOLDER_SYNC_PROGRESS,
   ALL_FAVORITE_FOLDERS_SYNC_PROGRESS,
@@ -23,7 +37,6 @@ import {
   FAV_COVER_ARCHIVE_PROGRESS,
   COLLECTION_COVER_ARCHIVE_PROGRESS,
   HAS_FULL_FOLLOWING_SYNC,
-  DEFAULT_FOLLOWING_SYNC_INTERVAL_MINUTES,
 } from "../utils/constants";
 import {
   countFavResources,
@@ -64,14 +77,10 @@ import {
   buildRecentEvents,
   earliestEventDay,
   summarizeEventTypes,
-  type DailyChangePoint,
   type EventTypeTotals,
 } from "../utils/followingStats";
 import { buildFollowingStats } from "../utils/followingQuery";
-import {
-  INTERACTION_TYPE_LABEL,
-  buildInteractionStats,
-} from "../utils/interactionQuery";
+import { INTERACTION_TYPE_LABEL, buildInteractionStats } from "../utils/interactionQuery";
 import {
   REPORT_KINDS,
   REPORT_KIND_LABEL,
@@ -91,11 +100,6 @@ import {
   summarizeViewCounts,
   toDayKey,
   toStatsEvents,
-  type DailyViewPoint,
-  type DurationBucket,
-  type HistoryReport,
-  type MonthlyViewPoint,
-  type PeakHourWindow,
   type ReportKind,
 } from "../utils/historyStats";
 import {
@@ -111,7 +115,7 @@ import {
   readDashboardStatsSnapshot,
   writeDashboardStatsSnapshot,
 } from "../utils/dashboardStatsSnapshot";
-import type { FollowingEvent, FollowingItem, HistoryEvent } from "../utils/types";
+import type { FollowingEvent, HistoryEvent } from "../utils/types";
 import type { FollowingSyncProgress } from "../utils/followingSync";
 import type { InteractionSyncProgress } from "../utils/interactionSync";
 import type { CoverArchiveProgress } from "../utils/favCoverArchive";
@@ -119,7 +123,7 @@ import { FollowingChangeDetailModal } from "../components/FollowingChangeDetailM
 import { FollowingChangeListModal } from "../components/FollowingChangeListModal";
 
 /** 「最近变动」面板里直接展示的预览条数；更早的在「查看更多」弹窗里 */
-const CHANGE_PREVIEW_SIZE = 8;
+const CHANGE_PREVIEW_SIZE = 6;
 
 /**
  * KPI 涨跌的基准。只存「上次打开总览时」的六个数字：
@@ -150,7 +154,6 @@ const KPI_ROUTES: Record<string, string> = {
   followingCount: "/following",
   vanishedCount: "/vanished",
 };
-
 
 const RANGES = [
   { days: 7, label: "近 7 天" },
@@ -201,1319 +204,14 @@ const DASHBOARD_TOP_AUTHOR_LIMIT = 9;
 
 // 星期分布已废弃：周几看得多对回顾没有指导意义，改画"时段分布"
 
-/** "2026-10-08" → "10/8" */
-const formatDayLabel = (day: string): string => {
-  const [, month, date] = day.split("-");
-  return `${Number(month)}/${Number(date)}`;
-};
-
 /** 记录起点只展示日期，不展示时分 */
 const formatRecordStart = (timestampSec: number): string =>
   new Date(timestampSec * 1000).toLocaleDateString();
-
-const formatDay = (day: string): string => day.slice(5);
-
-const formatDateTime = (timestamp?: number): string => {
-  if (!timestamp) return "—";
-  const date = new Date(timestamp);
-  const pad = (value: number) => `${value}`.padStart(2, "0");
-  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()} ${pad(
-    date.getHours(),
-  )}:${pad(date.getMinutes())}`;
-};
 
 const formatRelativeDay = (day: string): string => {
   const today = new Date();
   const todayDay = `${today.getFullYear()}-${`${today.getMonth() + 1}`.padStart(2, "0")}-${`${today.getDate()}`.padStart(2, "0")}`;
   return day === todayDay ? "今天" : day;
-};
-
-const clamp = (value: number, min: number, max: number): number =>
-  Math.min(max, Math.max(min, value));
-
-/** Catmull-Rom 转三次贝塞尔，让折线不再是一段段生硬的折角 */
-const buildSmoothPath = (
-  coords: Array<{ x: number; y: number }>,
-  minY: number,
-  maxY: number,
-): string => {
-  if (coords.length === 0) return "";
-  if (coords.length === 1) return `M ${coords[0].x} ${coords[0].y}`;
-
-  const points = coords.map((point) => ({
-    x: point.x,
-    y: clamp(point.y, minY, maxY),
-  }));
-  let path = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
-
-  for (let index = 0; index < points.length - 1; index += 1) {
-    const p0 = points[index - 1] ?? points[index];
-    const p1 = points[index];
-    const p2 = points[index + 1];
-    const p3 = points[index + 2] ?? p2;
-    const cp1x = p1.x + (p2.x - p0.x) / 6;
-    const cp1y = clamp(p1.y + (p2.y - p0.y) / 6, minY, maxY);
-    const cp2x = p2.x - (p3.x - p1.x) / 6;
-    const cp2y = clamp(p2.y - (p3.y - p1.y) / 6, minY, maxY);
-    path += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(
-      1,
-    )}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
-  }
-
-  return path;
-};
-
-const STACK_ORDER = ["followed", "unfollowed", "renamed", "accountGone"] as const;
-const STACK_TYPE = {
-  followed: "followed",
-  unfollowed: "unfollowed",
-  renamed: "renamed",
-  accountGone: "account_gone",
-} as const;
-
-/** 手写 SVG 堆叠柱状图：不引入图表库，保持扩展体积可控 */
-const DailyChangeChart = ({ points }: { points: DailyChangePoint[] }) => {
-  const width = 760;
-  const height = 220;
-  const padLeft = 34;
-  const padRight = 6;
-  const padTop = 10;
-  const padBottom = 24;
-  const plotWidth = width - padLeft - padRight;
-  const plotHeight = height - padTop - padBottom;
-  const max = Math.max(1, ...points.map((point) => point.total));
-  const slot = plotWidth / Math.max(1, points.length);
-  const barWidth = Math.max(2, Math.min(22, slot * 0.62));
-  const tickStep = Math.max(1, Math.ceil(points.length / 6));
-
-  return (
-    <svg
-      viewBox={`0 0 ${width} ${height}`}
-      className="w-full text-gray-500 dark:text-neutral-400"
-      role="img"
-      aria-label="每日关注变动趋势"
-    >
-      {[0, 0.5, 1].map((ratio) => {
-        const y = padTop + plotHeight * (1 - ratio);
-        return (
-          <g key={ratio}>
-            <line
-              x1={padLeft}
-              x2={width - padRight}
-              y1={y}
-              y2={y}
-              stroke="currentColor"
-              strokeOpacity={0.15}
-              strokeWidth={1}
-            />
-            <text x={padLeft - 6} y={y + 3} textAnchor="end" fontSize={10} fill="currentColor" opacity={0.6}>
-              {Math.round(max * ratio)}
-            </text>
-          </g>
-        );
-      })}
-
-      {points.map((point, index) => {
-        const x = padLeft + index * slot + (slot - barWidth) / 2;
-        let cursorY = padTop + plotHeight;
-        return (
-          <g key={point.day}>
-            {STACK_ORDER.map((key) => {
-              const value = point[key];
-              if (!value) return null;
-              const segmentHeight = (value / max) * plotHeight;
-              cursorY -= segmentHeight;
-              return (
-                <rect
-                  key={key}
-                  x={x}
-                  y={cursorY}
-                  width={barWidth}
-                  height={segmentHeight}
-                  fill={CHANGE_TYPE_COLOR[STACK_TYPE[key]]}
-                  rx={1.5}
-                />
-              );
-            })}
-            <title>
-              {`${point.day}　新增 ${point.followed} · 取关 ${point.unfollowed} · 改名 ${point.renamed} · 注销 ${point.accountGone}`}
-            </title>
-          </g>
-        );
-      })}
-
-      {points.map((point, index) => {
-        if (index % tickStep !== 0 && index !== points.length - 1) return null;
-        const x = padLeft + index * slot + slot / 2;
-        return (
-          <text
-            key={point.day}
-            x={x}
-            y={height - 6}
-            textAnchor="middle"
-            fontSize={10}
-            fill="currentColor"
-            opacity={0.6}
-          >
-            {formatDayLabel(point.day)}
-          </text>
-        );
-      })}
-    </svg>
-  );
-};
-
-const TREND_CHART_HEIGHT = "h-[260px] sm:h-[300px]";
-const TREND_SUMMARY_HEIGHT = "min-h-[64px] sm:min-h-[48px] lg:min-h-[32px]";
-const HOUR_HEADER_HEIGHT = "min-h-[60px] sm:min-h-[44px] xl:min-h-[20px]";
-
-/** SVG 坐标跟随实际容器，宽屏只扩展横轴，不放大整张图的高度和文字。 */
-const useTrendChartSize = () => {
-  const ref = useRef<SVGSVGElement | null>(null);
-  const [size, setSize] = useState({ width: 760, height: 300 });
-
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    const update = () => {
-      const bounds = element.getBoundingClientRect();
-      if (bounds.width <= 0 || bounds.height <= 0) return;
-      const width = Math.round(bounds.width);
-      const height = Math.round(bounds.height);
-      setSize((previous) =>
-        previous.width === width && previous.height === height ? previous : { width, height },
-      );
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
-
-  return { ref, ...size };
-};
-
-/**
- * 手写 SVG 柱状图：每日看过的视频数。没有观看的日子保留 0 高度槽位，日期轴保持连续。
- *
- * 柱子用**不同视频数**而不是记录条数：B 站会在播放过程中反复刷新 view_at，
- * 一次连续观看可能留下几十条记录，用它当柱高会显得"一天看了几十个视频"。
- */
-const DailyViewChart = ({ points }: { points: DailyViewPoint[] }) => {
-  const { ref, width, height } = useTrendChartSize();
-  const padLeft = 30;
-  const padRight = 6;
-  const padTop = 10;
-  const padBottom = 22;
-  const plotWidth = width - padLeft - padRight;
-  const plotHeight = height - padTop - padBottom;
-  const max = Math.max(1, ...points.map((point) => point.uniqueContents));
-  const slot = plotWidth / Math.max(1, points.length);
-  const barWidth = Math.max(1, Math.min(18, slot * 0.7));
-  const tickStep = Math.max(1, Math.ceil(points.length / 7));
-
-  return (
-    <svg
-      ref={ref}
-      viewBox={`0 0 ${width} ${height}`}
-      className={`${TREND_CHART_HEIGHT} block w-full text-gray-400 dark:text-neutral-500`}
-      role="img"
-      aria-label="每日观看的视频数"
-    >
-      <defs>
-        <linearGradient id="dailyBarGradient" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#f472b6" />
-          <stop offset="55%" stopColor="#ec4899" />
-          <stop offset="100%" stopColor="#9d174d" />
-        </linearGradient>
-      </defs>
-
-      {[0, 0.5, 1].map((ratio) => {
-        const y = padTop + plotHeight * (1 - ratio);
-        return (
-          <g key={ratio}>
-            <line
-              x1={padLeft}
-              x2={width - padRight}
-              y1={y}
-              y2={y}
-              stroke="currentColor"
-              strokeOpacity={0.15}
-              strokeWidth={1}
-            />
-            <text
-              x={padLeft - 6}
-              y={y + 3}
-              textAnchor="end"
-              fontSize={10}
-              fill="currentColor"
-              opacity={0.6}
-            >
-              {Math.round(max * ratio)}
-            </text>
-          </g>
-        );
-      })}
-
-      {points.map((point, index) => {
-        const barHeight = (point.uniqueContents / max) * plotHeight;
-        const x = padLeft + index * slot + (slot - barWidth) / 2;
-        // 只报"多少个视频"。不报记录条数：两个时期的口径不同（早期是迁移快照，
-        // 每个视频仅一条；之后是实时同步，每次观测一条），放一起会让人以为观看行为突变。
-        const label = `${point.day} · ${point.uniqueContents} 个视频`;
-        return (
-          <g key={point.day}>
-            <rect
-              x={x}
-              y={padTop + plotHeight - barHeight}
-              width={barWidth}
-              height={point.uniqueContents > 0 ? Math.max(barHeight, 2) : 0}
-              rx={Math.min(3, barWidth / 2)}
-              fill="url(#dailyBarGradient)"
-              fillOpacity={0.92}
-            />
-            {/* 柱身只有几像素宽时鼠标很难命中，用整列透明热区承载原生提示 */}
-            <rect
-              x={padLeft + index * slot}
-              y={padTop}
-              width={slot}
-              height={plotHeight}
-              fill="transparent"
-            >
-              <title>{label}</title>
-            </rect>
-          </g>
-        );
-      })}
-
-      {points.map((point, index) =>
-        index % tickStep === 0 || index === points.length - 1 ? (
-          <text
-            key={`tick-${point.day}`}
-            x={padLeft + index * slot + slot / 2}
-            y={height - 6}
-            textAnchor="middle"
-            fontSize={10}
-            fill="currentColor"
-            opacity={0.6}
-          >
-            {formatDayLabel(point.day)}
-          </text>
-        ) : null,
-      )}
-    </svg>
-  );
-};
-
-/** 折线图：与柱状图共用同一套坐标轴算法，只是把柱子换成折线 + 面积渐变 */
-const DailyViewLineChart = ({
-  points,
-  showPoints = true,
-}: {
-  points: DailyViewPoint[];
-  showPoints?: boolean;
-}) => {
-  const { ref, width, height } = useTrendChartSize();
-  const padLeft = 30;
-  const padRight = 6;
-  const padTop = 10;
-  const padBottom = 22;
-  const plotWidth = width - padLeft - padRight;
-  const plotHeight = height - padTop - padBottom;
-  const max = Math.max(1, ...points.map((point) => point.uniqueContents));
-  const step = plotWidth / Math.max(1, points.length - 1);
-  const tickStep = Math.max(1, Math.ceil(points.length / 7));
-  const coords = points.map((point, index) => ({
-    day: point.day,
-    value: point.uniqueContents,
-    x: padLeft + index * step,
-    y: padTop + plotHeight * (1 - point.uniqueContents / max),
-  }));
-  const baseline = padTop + plotHeight;
-  const curve = buildSmoothPath(coords, padTop, baseline);
-  const area = `${curve} L ${coords[coords.length - 1]?.x ?? padLeft} ${baseline} L ${
-    coords[0]?.x ?? padLeft
-  } ${baseline} Z`;
-
-  return (
-    <svg
-      ref={ref}
-      viewBox={`0 0 ${width} ${height}`}
-      className={`${TREND_CHART_HEIGHT} block w-full text-gray-400 dark:text-neutral-500`}
-      role="img"
-      aria-label="每日观看的视频数（折线）"
-    >
-      {[0, 0.5, 1].map((ratio) => {
-        const y = padTop + plotHeight * (1 - ratio);
-        return (
-          <g key={ratio}>
-            <line
-              x1={padLeft}
-              x2={width - padRight}
-              y1={y}
-              y2={y}
-              stroke="currentColor"
-              strokeOpacity={0.15}
-              strokeWidth={1}
-            />
-            <text
-              x={padLeft - 6}
-              y={y + 3}
-              textAnchor="end"
-              fontSize={10}
-              fill="currentColor"
-              opacity={0.6}
-            >
-              {Math.round(max * ratio)}
-            </text>
-          </g>
-        );
-      })}
-
-      <path d={area} fill="#ec4899" fillOpacity={0.07} />
-      <path
-        d={curve}
-        fill="none"
-        stroke="#ec4899"
-        strokeWidth={6}
-        strokeOpacity={0.1}
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      />
-      <path
-        d={curve}
-        fill="none"
-        stroke="#ec4899"
-        strokeWidth={2.4}
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      />
-
-      {coords.map((point) => (
-        <g key={point.day} className="group">
-          {point.value > 0 ? (
-            <circle
-              cx={point.x}
-              cy={point.y}
-              r={2.5}
-              className={showPoints ? "" : "opacity-0 group-hover:opacity-100"}
-              fill="#fff"
-              stroke="#db2777"
-              strokeWidth={1.4}
-            />
-          ) : null}
-          {/* 命中区：点太小时用一整列承载原生提示 */}
-          <rect
-            x={point.x - step / 2}
-            y={padTop}
-            width={Math.max(1, step)}
-            height={plotHeight}
-            fill="transparent"
-          >
-            <title>{`${point.day} · ${point.value} 个视频`}</title>
-          </rect>
-        </g>
-      ))}
-
-      {points.map((point, index) =>
-        index % tickStep === 0 || index === points.length - 1 ? (
-          <text
-            key={`tick-${point.day}`}
-            x={padLeft + index * step}
-            y={height - 6}
-            textAnchor="middle"
-            fontSize={10}
-            fill="currentColor"
-            opacity={0.6}
-          >
-            {formatDayLabel(point.day)}
-          </text>
-        ) : null,
-      )}
-    </svg>
-  );
-};
-
-/** 热力图的 5 档配色。0 档是"当天没有记录"，用中性色避免被误读成"很少" */
-const HEAT_LEVEL_CLASS = [
-  "fill-gray-100 dark:fill-neutral-800",
-  "fill-pink-100 dark:fill-pink-900",
-  "fill-pink-200 dark:fill-pink-800",
-  "fill-pink-400 dark:fill-pink-600",
-  "fill-pink-600 dark:fill-pink-400",
-  "fill-pink-800 dark:fill-pink-300",
-];
-
-/** 档位数（不含"无记录"）。评审结论：5 档 + 无记录 = 6 个色块，再多深浅就分不出来了 */
-const HEAT_BUCKET_COUNT = 5;
-const WEEKDAY_SHORT = ["一", "二", "三", "四", "五", "六", "日"];
-
-/** 分档步长的候选值，取第一个满足「4 档装得下最大值」的 */
-const HEAT_STEP_CANDIDATES = [1, 2, 5, 10, 20, 25, 50, 100, 200, 500, 1000];
-
-/**
- * 热力图的分档：**按具体数量区间**分，而不是按百分比排名。
- *
- * 参考图（GitHub / B 站贡献图）的图例写的是 "1-10 / 11-50 / 51-100 …"——
- * 用户看到的应该是"那天看了 37 个视频落在哪一档"，而不是"落在第 3 个四分位"。
- * 步长从候选值里挑一个能把最大值装进 4 档的，图例因此永远是人能读的整数。
- */
-const buildHeatStep = (max: number): number =>
-  HEAT_STEP_CANDIDATES.find((step) => step * HEAT_BUCKET_COUNT >= max) ??
-  Math.max(1, Math.ceil(max / HEAT_BUCKET_COUNT));
-
-const heatLevelOf = (value: number, step: number): number =>
-  value <= 0 ? 0 : Math.min(HEAT_BUCKET_COUNT, Math.ceil(value / step));
-
-/** 第 i 档的数量区间文案；0 档是"无记录"，最后一档是开区间 */
-const heatLevelLabel = (index: number, step: number): string => {
-  if (index === 0) return "无记录";
-  if (index === HEAT_BUCKET_COUNT) return `${step * (HEAT_BUCKET_COUNT - 1) + 1}+`;
-  return `${step * (index - 1) + 1}–${step * index}`;
-};
-
-/**
- * 热力图（仿 GitHub 贡献图）：列 = 周，行 = 周一…周日。
- *
- * 数据就是当前的日序列，所以**配合"近一年"窗口才有意义**；短窗口会是一条窄条，
- * 这是刻意的——不为了好看而偷偷换一套数据口径。
- */
-const DailyViewHeatmap = ({ points }: { points: DailyViewPoint[] }) => {
-  const width = 760;
-  const padLeft = 22;
-  const padTop = 16;
-  const padRight = 6;
-  const max = Math.max(1, ...points.map((point) => point.uniqueContents));
-  const step = buildHeatStep(max);
-
-  // 第一天是周几 → 前面补几个空格，让每一列都对齐到自然周
-  const firstDate = new Date(`${points[0]?.day ?? "1970-01-01"}T00:00:00`);
-  const lead = (firstDate.getDay() + 6) % 7;
-  const total = lead + points.length;
-  const cols = Math.max(1, Math.ceil(total / 7));
-  const gap = 2;
-  const cell = Math.max(8, Math.min(16, Math.floor((width - padLeft - padRight) / cols) - gap));
-  const height = padTop + 7 * (cell + gap) + 16;
-
-  // 月份标签：某列的起始日进入新月份时标一次，太挤就跳过
-  const monthLabels: Array<{ col: number; text: string }> = [];
-  let lastMonth = -1;
-  for (let col = 0; col < cols; col += 1) {
-    const firstIndex = col * 7 - lead;
-    const point = points[Math.max(0, firstIndex)];
-    if (!point) continue;
-    const month = new Date(`${point.day}T00:00:00`).getMonth();
-    if (month !== lastMonth && firstIndex >= 0) {
-      lastMonth = month;
-      if (monthLabels.length === 0 || col - monthLabels[monthLabels.length - 1].col >= 3) {
-        monthLabels.push({ col, text: `${month + 1} 月` });
-      }
-    }
-  }
-
-  return (
-    <div className={`${TREND_CHART_HEIGHT} flex flex-col`}>
-      {/* 图例直接写数量区间：颜色深浅对应"那天看了多少个视频"，不是相对排名 */}
-      <div className="flex flex-wrap justify-end gap-x-3 gap-y-1 pb-1 text-[10px] text-gray-400 dark:text-neutral-500">
-        {HEAT_LEVEL_CLASS.map((className, index) => (
-          <span key={className} className="flex items-center gap-1">
-            <span className={`h-2.5 w-2.5 rounded-[2px] ${className.replace("fill-", "bg-")}`} />
-            {heatLevelLabel(index, step)}
-          </span>
-        ))}
-      </div>
-      <svg
-        viewBox={`0 0 ${width} ${height}`}
-        className="min-h-0 w-full flex-1"
-        role="img"
-        aria-label="每日观看热度"
-      >
-        {monthLabels.map((label) => (
-          <text
-            key={`${label.col}-${label.text}`}
-            x={padLeft + label.col * (cell + gap)}
-            y={10}
-            fontSize={10}
-            className="fill-gray-400 dark:fill-neutral-500"
-          >
-            {label.text}
-          </text>
-        ))}
-
-        {WEEKDAY_SHORT.map((label, row) =>
-          row % 2 === 0 ? (
-            <text
-              key={label}
-              x={padLeft - 6}
-              y={padTop + row * (cell + gap) + cell * 0.8}
-              textAnchor="end"
-              fontSize={9}
-              className="fill-gray-400 dark:fill-neutral-500"
-            >
-              {label}
-            </text>
-          ) : null,
-        )}
-
-        {points.map((point, index) => {
-          const position = lead + index;
-          const col = Math.floor(position / 7);
-          const row = position % 7;
-          return (
-            <rect
-              key={point.day}
-              x={padLeft + col * (cell + gap)}
-              y={padTop + row * (cell + gap)}
-              width={cell}
-              height={cell}
-              rx={2}
-              className={HEAT_LEVEL_CLASS[heatLevelOf(point.uniqueContents, step)]}
-            >
-              <title>{`${point.day} · ${point.uniqueContents} 个视频`}</title>
-            </rect>
-          );
-        })}
-      </svg>
-    </div>
-  );
-};
-
-/** 时长档位的配色：粉→深紫的连续阶，最后一档给「无时长信息」留灰色 */
-const DURATION_DONUT_COLORS = ["#f9a8d4", "#f472b6", "#ec4899", "#db2777", "#9d174d", "#cbd5e1"];
-
-/**
- * 视频时长分布（环形图）。
- *
- * 用环形而不是条形：这是"构成"问题（我偏好哪种长度），扇形一眼能看出主次；
- * 而「什么时候看」那种带时间轴的才适合柱状。
- *
- * 两个实现要点：
- * - 环用 `stroke-dasharray` 画，而不是拼 arc 路径——单一档位占满 100% 时路径要特判整圆，
- *   dasharray 天然没有这个问题；
- * - 占比**直接标在环上**（≥5% 的档才标，否则文字会叠在一起），颜色到档位的对应关系
- *   交给下方图例。图例不再用 `truncate`：之前窄栏里标签被截成「15…」，
- *   正是"看不出怎么分的"的根因。
- */
-const DurationDonut = ({ buckets }: { buckets: DurationBucket[] }) => {
-  const shown = buckets.filter((bucket) => bucket.contents > 0);
-  const total = shown.reduce((sum, bucket) => sum + bucket.contents, 0);
-  const known = shown
-    .filter((bucket) => bucket.label !== "无时长信息")
-    .reduce((sum, bucket) => sum + bucket.contents, 0);
-
-  if (total === 0) {
-    return <p className="text-sm text-gray-400 dark:text-neutral-500">本期没有记录</p>;
-  }
-
-  const size = 188;
-  const center = size / 2;
-  const radius = 54;
-  const labelRadius = radius + 17;
-  const circumference = 2 * Math.PI * radius;
-
-  let cursor = 0;
-  const slices = shown.map((bucket) => {
-    const share = bucket.contents / total;
-    const length = share * circumference;
-    const midAngle = -90 + ((cursor + length / 2) / circumference) * 360;
-    const radians = (midAngle * Math.PI) / 180;
-    const cos = Math.cos(radians);
-    const slice = {
-      bucket,
-      share,
-      color: DURATION_DONUT_COLORS[buckets.indexOf(bucket) % DURATION_DONUT_COLORS.length],
-      length,
-      offset: cursor,
-      labelX: center + labelRadius * Math.cos(radians),
-      labelY: center + labelRadius * Math.sin(radians),
-      anchor: (cos > 0.25 ? "start" : cos < -0.25 ? "end" : "middle") as
-        | "start"
-        | "end"
-        | "middle",
-      showLabel: share >= 0.05,
-    };
-    cursor += length;
-    return slice;
-  });
-
-  return (
-    <div className="flex flex-col items-center">
-      <div className="relative" style={{ width: size, height: size }}>
-        <svg viewBox={`0 0 ${size} ${size}`} className="h-full w-full">
-          {/* 只把环旋转到 12 点方向；标签单独画在未旋转的坐标系里，否则文字会跟着转 */}
-          <g transform={`rotate(-90 ${center} ${center})`}>
-            {slices.map((slice) => (
-              <circle
-                key={slice.bucket.label}
-                cx={center}
-                cy={center}
-                r={radius}
-                fill="none"
-                stroke={slice.color}
-                strokeWidth={24}
-                strokeDasharray={`${slice.length} ${circumference - slice.length}`}
-                strokeDashoffset={-slice.offset}
-              >
-                <title>{`${slice.bucket.label} · ${slice.bucket.contents} 个视频`}</title>
-              </circle>
-            ))}
-          </g>
-
-          {slices
-            .filter((slice) => slice.showLabel)
-            .map((slice) => (
-              <text
-                key={`label-${slice.bucket.label}`}
-                x={slice.labelX}
-                y={slice.labelY}
-                textAnchor={slice.anchor}
-                dominantBaseline="middle"
-                fontSize={11}
-                className="fill-gray-500 dark:fill-neutral-400"
-              >
-                {Math.round(slice.share * 100)}%
-              </text>
-            ))}
-        </svg>
-
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-          <span className="text-xl font-semibold tabular-nums text-gray-900 dark:text-neutral-100">
-            {known}
-          </span>
-          <span className="text-[10px] text-gray-400 dark:text-neutral-500">个视频</span>
-        </div>
-      </div>
-
-      <ul className="mt-4 w-full space-y-2">
-        {slices.map((slice) => (
-          <li key={slice.bucket.label} className="flex items-center gap-2 text-sm">
-            <span
-              className="h-2.5 w-2.5 shrink-0 rounded-full"
-              style={{ backgroundColor: slice.color }}
-            />
-            <span className="min-w-0 flex-1 text-gray-700 dark:text-neutral-200">
-              {slice.bucket.label}
-            </span>
-            <span className="shrink-0 text-xs tabular-nums text-gray-400 dark:text-neutral-500">
-              {Math.round(slice.share * 100)}%
-            </span>
-            <span className="w-16 shrink-0 text-right text-xs font-medium tabular-nums text-gray-700 dark:text-neutral-200">
-              {slice.bucket.contents} 个
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-};
-
-/** 报告里的时长展示：统计是估算值，不展开到秒 */
-const formatReportDuration = (seconds: number): string => {
-  if (!Number.isFinite(seconds) || seconds <= 0) return "0 分钟";
-  const totalMinutes = Math.round(seconds / 60);
-  if (totalMinutes < 60) return `${Math.max(1, totalMinutes)} 分钟`;
-  const hours = Math.floor(totalMinutes / 60);
-  const minutes = totalMinutes % 60;
-  return minutes > 0 ? `${hours} 小时 ${minutes} 分` : `${hours} 小时`;
-};
-
-const formatReportPercent = (ratio: number): string =>
-  Number.isFinite(ratio) ? `${Math.round(ratio * 100)}%` : "—";
-
-/** 年报里的月度趋势：折线 + 面积，强调走势变化而不是单月高低 */
-const ReportMonthlyBars = ({ points }: { points: MonthlyViewPoint[] }) => {
-  const width = 720;
-  const height = 170;
-  const padL = 26;
-  const padR = 14;
-  const padT = 16;
-  const padB = 26;
-  const innerW = width - padL - padR;
-  const innerH = height - padT - padB;
-  const max = Math.max(1, ...points.map((point) => point.uniqueContents));
-  const count = points.length;
-  const xOf = (index: number) =>
-    count <= 1 ? padL + innerW / 2 : padL + (innerW * index) / (count - 1);
-  const yOf = (value: number) => padT + innerH - (Math.max(0, value) / max) * innerH;
-  const coords = points.map((point, index) => ({
-    x: xOf(index),
-    y: yOf(point.uniqueContents),
-    point,
-  }));
-  if (coords.length === 0) return null;
-  const baseY = padT + innerH;
-  const line = coords
-    .map((coord, index) => `${index === 0 ? "M" : "L"}${coord.x.toFixed(1)},${coord.y.toFixed(1)}`)
-    .join(" ");
-  const area = `${line} L${coords[coords.length - 1].x.toFixed(1)},${baseY} L${coords[0].x.toFixed(
-    1,
-  )},${baseY} Z`;
-  const peakIndex = coords.reduce(
-    (best, coord, index) => (coord.point.uniqueContents > coords[best].point.uniqueContents ? index : best),
-    0,
-  );
-
-  return (
-    <div className="mt-3">
-      <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label="月度趋势折线图">
-        <defs>
-          <linearGradient id="monthlyTrendArea" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#fb7299" stopOpacity="0.26" />
-            <stop offset="100%" stopColor="#fb7299" stopOpacity="0.02" />
-          </linearGradient>
-        </defs>
-        {[0, 0.5, 1].map((ratio) => (
-          <line
-            key={ratio}
-            x1={padL}
-            x2={width - padR}
-            y1={padT + innerH * ratio}
-            y2={padT + innerH * ratio}
-            stroke="currentColor"
-            className="text-gray-200 dark:text-neutral-700"
-            strokeWidth="1"
-            strokeDasharray={ratio === 1 ? "0" : "3 4"}
-          />
-        ))}
-        <path d={area} fill="url(#monthlyTrendArea)" />
-        <path
-          d={line}
-          fill="none"
-          stroke="#fb7299"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          pathLength={1}
-          className="ui-line"
-        />
-        {coords.map((coord, index) => (
-          <g key={coord.point.month}>
-            <circle
-              cx={coord.x}
-              cy={coord.y}
-              r={index === peakIndex ? 4 : 2.8}
-              fill="#fff"
-              stroke="#fb7299"
-              strokeWidth="2"
-            >
-              <title>{`${coord.point.month.slice(0, 4)} 年 ${Number(
-                coord.point.month.slice(5),
-              )} 月 · ${coord.point.uniqueContents} 个视频`}</title>
-            </circle>
-            <text
-              x={coord.x}
-              y={height - 8}
-              textAnchor="middle"
-              className="fill-current text-[10px] text-gray-400 dark:text-neutral-500"
-            >
-              {Number(coord.point.month.slice(5))}月
-            </text>
-          </g>
-        ))}
-        {points[peakIndex]?.uniqueContents > 0 ? (
-          <text
-            x={coords[peakIndex].x}
-            y={Math.max(12, coords[peakIndex].y - 8)}
-            textAnchor="middle"
-            className="fill-current text-[10px] font-medium text-pink-500"
-          >
-            {coords[peakIndex].point.uniqueContents}
-          </text>
-        ) : null}
-      </svg>
-    </div>
-  );
-};
-
-/** 报告内容用一个弹窗承载，不新开页面 */
-const HistoryReportModal = ({
-  report,
-  following,
-  onClose,
-}: {
-  report: HistoryReport;
-  /** 本期关注变动；null 表示没算（例如直接构造了报告对象） */
-  following: EventTypeTotals | null;
-  onClose: () => void;
-}) => {
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
-
-  const totalVideos = report.summary.uniqueContents;
-  const dailyAverage =
-    report.activeDays > 0 ? Math.round((totalVideos / report.activeDays) * 10) / 10 : 0;
-  const hourAxisLabels = buildHourAxisLabels();
-  const [dailyTrendView, setDailyTrendView] = useState<TrendChartKind>("bar");
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label={`${report.kindLabel} ${report.periodLabel}`}
-    >
-      <button type="button" aria-label="关闭" className="absolute inset-0 cursor-default" onClick={onClose} />
-      <div className="relative max-h-[85vh] w-full max-w-[900px] overflow-y-auto rounded-2xl bg-white p-6 shadow-xl dark:bg-neutral-900">
-        <div className="mb-4 flex items-start justify-between gap-4">
-          <div>
-            <h2 className="text-xl font-bold text-gray-900 dark:text-neutral-100">
-              {report.kindLabel}
-            </h2>
-            <p className="mt-1 text-xs text-gray-400 dark:text-neutral-500">
-              {report.periodLabel} · 本期 {report.totalDays} 天中有 {report.activeDays} 天有记录
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="关闭报告"
-            className="rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-
-        <div className="flex flex-wrap gap-3">
-          {[
-            { label: "看过的视频", value: totalVideos },
-            { label: "完整播放", value: report.completedPlays },
-            { label: "活跃天数", value: report.activeDays },
-            { label: "日均视频数", value: dailyAverage },
-            ...(report.kind === "year"
-              ? [{ label: "最长连续", value: `${report.longestStreak} 天` }]
-              : []),
-          ].map((item) => (
-            <div
-              key={item.label}
-              className="min-w-[7rem] flex-1 rounded-xl border border-gray-100 bg-gray-50 px-4 py-3 dark:border-neutral-800 dark:bg-neutral-800/50"
-            >
-              <p className="text-xs text-gray-500 dark:text-neutral-400">{item.label}</p>
-              <p className="mt-1 text-lg font-semibold tabular-nums text-gray-900 dark:text-neutral-100">
-                {item.value}
-              </p>
-            </div>
-          ))}
-        </div>
-
-        <section className="mt-4 rounded-xl border border-gray-100 p-4 dark:border-neutral-800">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="text-sm font-semibold text-gray-900 dark:text-neutral-100">
-              本期观看时长
-            </h3>
-            <p className="text-xs text-gray-400 dark:text-neutral-500">
-              按视频进度估算
-            </p>
-          </div>
-          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {[
-              {
-                label: "累计时长",
-                value: formatReportDuration(report.watchTime.totalSeconds),
-              },
-              {
-                label: "日均时长",
-                value: formatReportDuration(report.watchTime.averagePerActiveDaySeconds),
-              },
-              {
-                label: "平均每个视频",
-                value: formatReportDuration(report.watchTime.averagePerContentSeconds),
-              },
-              {
-                label: "完整播放率",
-                value: formatReportPercent(report.completion.completionRate),
-              },
-            ].map((item) => (
-              <div key={item.label}>
-                <p className="text-xs text-gray-500 dark:text-neutral-400">{item.label}</p>
-                <StatValue value={item.value} />
-              </div>
-            ))}
-          </div>
-          <p className="mt-3 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">
-            同一条视频重复观测只取最远进度，扩展未运行时的观看无法计入；
-            {report.watchTime.totalContents > 0
-              ? `已覆盖 ${report.watchTime.coveredContents}/${report.watchTime.totalContents} 个视频（${formatReportPercent(report.watchTime.coverageRatio)}）。`
-              : "本期暂无可估算时长的记录。"}
-          </p>
-        </section>
-
-        {report.monthlySeries?.length ? (
-          <section className="mt-4 rounded-xl border border-gray-100 p-4 dark:border-neutral-800">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="text-sm font-semibold text-gray-900 dark:text-neutral-100">
-                月度趋势
-              </h3>
-              <p className="text-xs text-gray-400 dark:text-neutral-500">
-                {report.periodLabel.slice(0, 4)} 年 · 按不同视频数
-              </p>
-            </div>
-            <ReportMonthlyBars points={report.monthlySeries} />
-          </section>
-        ) : null}
-
-        {/* 本期关注变动：报告原本只讲"看了什么"，这里补上"关注关系发生了什么" */}
-        {following ? (
-          <section className="mt-4 rounded-xl border border-gray-100 p-4 dark:border-neutral-800">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="text-sm font-semibold text-gray-900 dark:text-neutral-100">
-                本期关注变动
-              </h3>
-              <p className="text-xs text-gray-400 dark:text-neutral-500">
-                按插件的关注同步记录统计
-              </p>
-            </div>
-            <div className="mt-2 flex flex-wrap items-baseline gap-x-5 gap-y-2 text-sm">
-              <span className="text-gray-600 dark:text-neutral-300">
-                新增关注{" "}
-                <span className="text-lg font-semibold tabular-nums text-pink-600 dark:text-pink-400">
-                  {following.followed}
-                </span>{" "}
-                人
-              </span>
-              <span className="text-gray-600 dark:text-neutral-300">
-                取关{" "}
-                <span className="text-lg font-semibold tabular-nums text-amber-600 dark:text-amber-400">
-                  {following.unfollowed}
-                </span>{" "}
-                人
-              </span>
-              <span className="text-gray-600 dark:text-neutral-300">
-                改名{" "}
-                <span className="text-lg font-semibold tabular-nums text-sky-600 dark:text-sky-400">
-                  {following.renamed}
-                </span>{" "}
-                人
-              </span>
-              <span className="text-gray-600 dark:text-neutral-300">
-                账号注销{" "}
-                <span className="text-lg font-semibold tabular-nums text-gray-500 dark:text-neutral-400">
-                  {following.accountGone}
-                </span>{" "}
-                人
-              </span>
-            </div>
-            <p className="mt-2 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">
-              只有插件建立关注基线之后发生的变动才有记录；刚装上插件的那一期这里会是 0。
-            </p>
-          </section>
-        ) : null}
-
-        <div className="mt-5 rounded-xl border border-gray-100 p-4 dark:border-neutral-800">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-semibold text-gray-900 dark:text-neutral-100">
-                每日观看趋势
-              </h3>
-              <p className="mt-1 text-xs text-gray-400 dark:text-neutral-500">
-                {report.kind === "year"
-                  ? "按每日不同视频数，热力模式查看年度活跃分布"
-                  : "按每日不同视频数，柱状比较高低，折线查看变化"}
-              </p>
-            </div>
-            <div className="flex rounded-md border border-gray-200 p-0.5 text-[10px] dark:border-neutral-700">
-              {getTrendChartOptions(report.kind === "year" ? 365 : 30).map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => setDailyTrendView(option.value)}
-                  aria-pressed={dailyTrendView === option.value}
-                  className={`rounded px-2.5 py-1 transition-colors ${
-                    dailyTrendView === option.value
-                      ? "bg-pink-500 text-white"
-                      : "text-gray-500 hover:bg-gray-50 dark:text-neutral-400 dark:hover:bg-neutral-800"
-                  }`}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </div>
-          {dailyTrendView === "heatmap" && report.kind === "year" ? (
-            <DailyViewHeatmap points={report.series} />
-          ) : dailyTrendView === "line" && report.kind !== "year" ? (
-            <DailyViewLineChart points={report.series} />
-          ) : (
-            <DailyViewChart points={report.series} />
-          )}
-        </div>
-
-        <div className="mt-4 space-y-4">
-          <section className="rounded-xl border border-gray-100 p-4 dark:border-neutral-800">
-            <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
-              {/* 「最爱时段」并进这张图：它就是分布的最高点，单开一张卡只是占地方。
-                  星期分布已废弃——"周几看得多"对回顾没有指导意义，"几点看得多"才有。 */}
-              <h3 className="text-sm font-semibold text-gray-900 dark:text-neutral-100">
-                24 小时时段分布（个视频）
-              </h3>
-              <p className="text-xs text-gray-500 dark:text-neutral-400">
-                最爱时段{" "}
-                <span className="font-semibold text-gray-900 dark:text-neutral-100">
-                  {formatHourWindow(report.peakHour)}
-                </span>
-                {report.peakHour ? ` · 共 ${report.peakHour.views} 个视频` : ""}
-              </p>
-            </div>
-            <HourSlotChart values={report.hours} labels={hourAxisLabels} />
-          </section>
-
-          {/* 榜单与内容类型分布并排：单放一个 5 行的榜单，右边会空一大片；
-              两个都带宽度的占比条，卡片的"形状"也立起来了 */}
-          {/* 左窄右宽：UP 主榜单几十个字就够，扇形图要地方放环上的占比标注 */}
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
-            <section className="rounded-xl border border-gray-100 p-4 dark:border-neutral-800">
-              <div className="mb-3 flex items-baseline justify-between gap-2">
-                <h3 className="text-sm font-semibold text-gray-900 dark:text-neutral-100">
-                  看得最多的 UP 主
-                </h3>
-                <span className="text-xs text-gray-400 dark:text-neutral-500">按观看时长</span>
-              </div>
-              <ul className="space-y-2">
-                {report.topAuthors.map((author) => (
-                  <li key={author.mid} className="text-sm">
-                    <div className="flex items-baseline gap-2">
-                      <span
-                        className="min-w-0 flex-1 truncate text-gray-700 dark:text-neutral-200"
-                        title={author.name}
-                      >
-                        {author.name}
-                      </span>
-                      <span className="shrink-0 text-right text-xs tabular-nums text-gray-500 dark:text-neutral-400">
-                        观看{" "}
-                        <span className="font-medium text-gray-700 dark:text-neutral-200">
-                          {formatReportDuration(author.watchSeconds)}
-                        </span>
-                        <span className="mx-1 text-gray-300 dark:text-neutral-600">·</span>
-                        <span className="font-medium text-gray-700 dark:text-neutral-200">
-                          {author.uniqueContents}
-                        </span>{" "}
-                        个视频
-                      </span>
-                    </div>
-                    {/* 占比条：以榜首为满格，一眼看出梯队差距 */}
-                    <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-neutral-800">
-                      <div
-                        className="h-full rounded-full bg-pink-400/80"
-                        style={{
-                          width: `${Math.round(
-                            (author.watchSeconds /
-                              Math.max(1, report.topAuthors[0]?.watchSeconds ?? 1)) *
-                              100,
-                          )}%`,
-                        }}
-                      />
-                    </div>
-                  </li>
-                ))}
-                {report.topAuthors.length === 0 ? (
-                  <li className="text-sm text-gray-400 dark:text-neutral-500">本期没有记录</li>
-                ) : null}
-              </ul>
-            </section>
-
-            <section className="rounded-xl border border-gray-100 p-4 dark:border-neutral-800">
-              <div className="mb-3 flex items-baseline justify-between gap-2">
-                <h3 className="text-sm font-semibold text-gray-900 dark:text-neutral-100">
-                  视频时长分布
-                </h3>
-                <span className="text-xs text-gray-400 dark:text-neutral-500">按不同视频数</span>
-              </div>
-              <DurationDonut buckets={report.durationBuckets} />
-              <p className="mt-3 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">
-                缺时长的记录单列一档（灰），不会被算进「5 分钟以内」；
-                数据面板里的「历史元数据回填」会把它们补上。
-              </p>
-            </section>
-          </div>
-        </div>
-
-        <p className="mt-4 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">
-          数字是去重后的视频数；「完整播放」按进度到达片尾计数（≥95% 或接口标记已看完），
-          同一视频循环播放会分别计数。两者都只统计视频 / 番剧 / 课程，且都是插件定时观测到的
-          下限——扩展没在运行、或循环短于同步间隔时会计少。
-        </p>
-      </div>
-    </div>
-  );
-};
-
-const ProportionBar = ({
-  segments,
-}: {
-  segments: Array<{ label: string; value: number; color: string }>;
-}) => {
-  const total = segments.reduce((sum, segment) => sum + segment.value, 0);
-  return (
-    <div>
-      <div className="flex h-2.5 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-neutral-800">
-        {total > 0
-          ? segments.map((segment) => (
-              <div
-                key={segment.label}
-                style={{ width: `${(segment.value / total) * 100}%`, backgroundColor: segment.color }}
-                title={`${segment.label} ${segment.value}`}
-              />
-            ))
-          : null}
-      </div>
-      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5">
-        {segments.map((segment) => (
-          <span key={segment.label} className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-neutral-400">
-            <span className="h-2 w-2 rounded-full" style={{ backgroundColor: segment.color }} />
-            {segment.label}
-            <span className="font-medium text-gray-700 dark:text-neutral-200">{segment.value}</span>
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-};
-
-/**
- * 时段柱子的配色：**跨 24 小时连续渐变**（蓝 → 青绿 → 黄 → 橙 → 粉 → 玫红），
- * 外加每根柱子自上而下的一层浅色渐变。
- *
- * 参考 B 站「观看时间分析」：整条曲线随时间变色，一眼能看出作息，而不是四块硬色。
- */
-const HOUR_GRADIENT_STOPS: Array<{ hour: number; rgb: [number, number, number] }> = [
-  { hour: 0, rgb: [96, 165, 250] }, // 蓝
-  { hour: 5, rgb: [45, 212, 191] }, // 青绿
-  { hour: 9, rgb: [74, 222, 128] }, // 绿
-  { hour: 13, rgb: [250, 204, 21] }, // 黄
-  { hour: 17, rgb: [251, 146, 60] }, // 橙
-  { hour: 21, rgb: [244, 114, 182] }, // 粉
-  { hour: 23, rgb: [219, 39, 119] }, // 玫红
-];
-
-const hourBarRgb = (hour: number): [number, number, number] => {
-  for (let i = 0; i < HOUR_GRADIENT_STOPS.length - 1; i += 1) {
-    const from = HOUR_GRADIENT_STOPS[i];
-    const to = HOUR_GRADIENT_STOPS[i + 1];
-    if (hour <= to.hour) {
-      const ratio = (hour - from.hour) / Math.max(1, to.hour - from.hour);
-      return [
-        Math.round(from.rgb[0] + (to.rgb[0] - from.rgb[0]) * ratio),
-        Math.round(from.rgb[1] + (to.rgb[1] - from.rgb[1]) * ratio),
-        Math.round(from.rgb[2] + (to.rgb[2] - from.rgb[2]) * ratio),
-      ];
-    }
-  }
-  return HOUR_GRADIENT_STOPS[HOUR_GRADIENT_STOPS.length - 1].rgb;
-};
-
-/** 每根柱子再用一层"上浅下深"的渐变，避免整排柱子看起来是一块色板 */
-const hourBarBackground = (hour: number): string => {
-  const base = hourBarRgb(hour);
-  const top = base.map((value) => Math.round(value + (255 - value) * 0.32));
-  return `linear-gradient(to top, rgb(${base.join(",")}), rgb(${top.join(",")}))`;
-};
-
-/** 把坐标轴上限抬到"好看"的整数，并按 3 等分给刻度 */
-const buildAxisTicks = (peak: number): { max: number; ticks: number[] } => {
-  const niceStep = (raw: number): number => {
-    if (raw <= 0) return 1;
-    const magnitude = 10 ** Math.floor(Math.log10(raw));
-    const normalized = raw / magnitude;
-    const step = normalized <= 1.5 ? 1.5 : normalized <= 2 ? 2 : normalized <= 3 ? 3 : normalized <= 5 ? 5 : 10;
-    return step * magnitude;
-  };
-  const step = niceStep(Math.max(1, peak) / 3);
-  const max = Math.max(3, Math.round(step * 3));
-  return { max, ticks: [0, step, step * 2, step * 3].map((value) => Math.round(value)) };
-};
-
-/**
- * 时段分布图：24 根柱子，一小时一根，**占满整行**。
- *
- * 设计参照 B 站自己的"24 小时观看分布"：
- * - 左侧 Y 轴刻度 + 横向网格线，柱子上不再写数字（24 根柱子塞 24 个数字必然挤，
- *   具体数值交给 hover）；
- * - 横轴每 3 小时一个 `H:00`（`buildHourAxisLabels()` 为其余小时留空串占位，刻度与柱子仍然对齐）；
- * - 柱子按时间段上色，扫一眼就能看出作息。
- */
-const HourSlotChart = ({
-  values,
-  labels,
-  highlight,
-}: {
-  values: number[];
-  labels: string[];
-  highlight?: PeakHourWindow | null;
-}) => {
-  const preview = highlight !== undefined;
-  const { max, ticks } = buildAxisTicks(Math.max(preview ? 3 : 1, ...values));
-  const plotHeight = preview ? "h-[188px]" : "h-[132px]";
-
-  return (
-    <div className="mt-3">
-      <div className="flex gap-2">
-        {/* Y 轴刻度：从上到下与网格线一一对应 */}
-        <div
-          className={`flex ${plotHeight} w-9 shrink-0 flex-col justify-between text-right text-[10px] leading-none tabular-nums text-gray-400 dark:text-neutral-500`}
-        >
-          {ticks
-            .slice()
-            .reverse()
-            .map((tick) => (
-              <span key={tick}>{tick}</span>
-            ))}
-        </div>
-
-        <div className="relative min-w-0 flex-1">
-          {/* 网格线 */}
-          <div className="pointer-events-none absolute inset-0 flex flex-col justify-between">
-            {ticks.map((tick) => (
-              <div
-                key={tick}
-                className="border-t border-gray-100 dark:border-neutral-800"
-              />
-            ))}
-          </div>
-          {/* 柱子 */}
-          <div className={`relative flex ${plotHeight} items-end gap-[2px]`}>
-            {values.map((value, hour) => (
-              <div
-                key={hour}
-                className="flex h-full min-w-0 flex-1 items-end"
-                title={`${hour}:00–${hour + 1}:00 · ${value} 个视频`}
-              >
-                <div
-                  className="w-full rounded-t"
-                  style={{
-                    height: `${Math.max(value > 0 ? 2 : 0, Math.round((value / max) * 100))}%`,
-                    background: !preview
-                      ? hourBarBackground(hour)
-                      : highlight && hour >= highlight.startHour && hour < highlight.endHour
-                        ? "var(--peak-bar)"
-                        : "var(--hour-bar)",
-                  }}
-                />
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* 横轴：与柱子同宽同间距 */}
-      <div className="mt-1 flex gap-2">
-        <div className="w-9 shrink-0" />
-        <div className="flex min-w-0 flex-1 gap-[2px]">
-          {labels.map((label, hour) => (
-            <span
-              key={hour}
-              className="min-w-0 flex-1 whitespace-nowrap text-center text-[9px] leading-none text-gray-400 dark:text-neutral-500"
-            >
-              {label}
-            </span>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
 };
 
 const WatchStatsSkeleton = () => (
@@ -1610,14 +308,14 @@ const Panel = ({
         {action}
       </div>
     </div>
-    {loading ? (
-      loadingContent ?? (
-        <div role="status" aria-label={"正在加载" + title} className="space-y-3 py-3">
-          <div className="h-4 w-1/3 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
-          <div className="h-24 animate-pulse rounded-lg bg-gray-50 dark:bg-neutral-800/50" />
-        </div>
-      )
-    ) : children}
+    {loading
+      ? (loadingContent ?? (
+          <div role="status" aria-label={"正在加载" + title} className="space-y-3 py-3">
+            <div className="h-4 w-1/3 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
+            <div className="h-24 animate-pulse rounded-lg bg-gray-50 dark:bg-neutral-800/50" />
+          </div>
+        ))
+      : children}
   </section>
 );
 
@@ -1653,33 +351,8 @@ const InfoTip = ({
   </span>
 );
 
-/** 把「331 小时 48 分」这类统计值渲染为「数字大、单位小」的层级，
- *  避免数字与中文单位同字号同字重、整串发沉显得不协调。 */
-const StatValue = ({ value }: { value: string }) => {
-  const parts = value.match(/\d[\d.,]*|[^\d.,]+/g) ?? [value];
-  return (
-    <p className="mt-1 text-lg font-semibold tabular-nums text-gray-900 dark:text-neutral-100">
-      {parts.map((part, index) =>
-        /^\d[\d.,]*$/.test(part) ? (
-          <span key={index}>{part}</span>
-        ) : part.trim() === "" ? (
-          <span key={index}> </span>
-        ) : (
-          <span
-            key={index}
-            className="ml-0.5 text-sm font-medium text-gray-500 dark:text-neutral-400"
-          >
-            {part}
-          </span>
-        ),
-      )}
-    </p>
-  );
-};
-
-export const Dashboard = (styleProps: StylePreviewProps) => {
-  const { preview, formatNumbers } = styleProps;
-  const count = (value: number) => formatPreviewCount(value, formatNumbers);
+export const Dashboard = () => {
+  const count = formatCount;
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [viewLoading, setViewLoading] = useState(true);
@@ -1725,12 +398,12 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
   );
   const [progress, setProgress] = useState<FollowingSyncProgress | null>(null);
   const [hasBaseline, setHasBaseline] = useState(false);
-  const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
-  const [intervalMinutes, setIntervalMinutes] = useState(DEFAULT_FOLLOWING_SYNC_INTERVAL_MINUTES);
   const [assetCount, setAssetCount] = useState(0);
   const [avatarAssetCount, setAvatarAssetCount] = useState(0);
   const [coverAssetCount, setCoverAssetCount] = useState(0);
-  const [coverArchiveProgress, setCoverArchiveProgress] = useState<CoverArchiveProgress | null>(null);
+  const [coverArchiveProgress, setCoverArchiveProgress] = useState<CoverArchiveProgress | null>(
+    null,
+  );
   const [collectionCoverArchiveProgress, setCollectionCoverArchiveProgress] =
     useState<CoverArchiveProgress | null>(null);
   const [archiving, setArchiving] = useState(false);
@@ -1757,7 +430,9 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
   const dashboardMountedRef = useRef(true);
   useEffect(() => {
     dashboardMountedRef.current = true;
-    return () => { dashboardMountedRef.current = false; };
+    return () => {
+      dashboardMountedRef.current = false;
+    };
   }, []);
 
   /**
@@ -1778,9 +453,12 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
       });
       if (!usable) return;
       setSnapshotView(saved.view);
-      if (typeof saved.recordStartedAtSec === "number") setRecordStartedAt(saved.recordStartedAtSec);
+      if (typeof saved.recordStartedAtSec === "number")
+        setRecordStartedAt(saved.recordStartedAtSec);
     })();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1799,12 +477,21 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
       setAssetsLoading(true);
     }
     const windows = getDashboardHistoryWindows(
-      Date.now(), INITIAL_VIEW_WINDOW_DAYS, MAX_VIEW_WINDOW_DAYS,
+      Date.now(),
+      INITIAL_VIEW_WINDOW_DAYS,
+      MAX_VIEW_WINDOW_DAYS,
     );
     try {
       // 顶部只等计数和小目录，不再等观看事件、全年报告或图片归档。
-      const [historyCount, favoriteCount, folders, collections, followingList,
-        quickVanishedCount, savedKpiSnapshot] = await Promise.all([
+      const [
+        historyCount,
+        favoriteCount,
+        folders,
+        collections,
+        followingList,
+        quickVanishedCount,
+        savedKpiSnapshot,
+      ] = await Promise.all([
         getTotalHistoryCount(),
         countFavResources(),
         getAllFavFolders(),
@@ -1818,8 +505,11 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
       );
       if (!dashboardMountedRef.current) return;
       const initialMetrics: DashboardMetrics = {
-        historyCount, favoriteCount, folderCount: folders.length,
-        collectionCount: collections.length, collectionResourceCount,
+        historyCount,
+        favoriteCount,
+        folderCount: folders.length,
+        collectionCount: collections.length,
+        collectionResourceCount,
         vanishedCount: quickVanishedCount,
       };
       setMetrics(initialMetrics);
@@ -1847,29 +537,31 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
         })(),
         (async () => {
           try {
-            const [eventList, savedProgress, savedBaseline, savedLastSync, savedInterval] =
-              await Promise.all([
-                getAllFollowingEvents(),
-                getStorageValue<FollowingSyncProgress | null>(FOLLOWING_SYNC_PROGRESS, null),
-                getStorageValue(HAS_FULL_FOLLOWING_SYNC, false),
-                getStorageValue<number | null>(FOLLOWING_LAST_SYNC, null),
-                getStorageValue(FOLLOWING_SYNC_INTERVAL, DEFAULT_FOLLOWING_SYNC_INTERVAL_MINUTES),
-              ]);
+            const [eventList, savedProgress, savedBaseline] = await Promise.all([
+              getAllFollowingEvents(),
+              getStorageValue<FollowingSyncProgress | null>(FOLLOWING_SYNC_PROGRESS, null),
+              getStorageValue(HAS_FULL_FOLLOWING_SYNC, false),
+            ]);
             if (!dashboardMountedRef.current) return;
             setEvents(eventList);
             setProgress(savedProgress);
             setHasBaseline(savedBaseline);
-            setLastSyncAt(savedLastSync);
-            setIntervalMinutes(savedInterval);
           } finally {
             if (dashboardMountedRef.current) setFollowingLoading(false);
           }
         })(),
         (async () => {
           try {
-            const [favorites, interactionList, storedArchive, legacyArchive,
-              savedInteractionProgress] = await Promise.all([
-              getAllFavResources(), getAllInteractions(), getAllVanishArchive(),
+            const [
+              favorites,
+              interactionList,
+              storedArchive,
+              legacyArchive,
+              savedInteractionProgress,
+            ] = await Promise.all([
+              getAllFavResources(),
+              getAllInteractions(),
+              getAllVanishArchive(),
               getAllVanishedFavResources(),
               getStorageValue<InteractionSyncProgress | null>(INTERACTIONS_SYNC_PROGRESS, null),
             ]);
@@ -1879,16 +571,17 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
                 mergeVanishArchive(
                   mergeArchiveWithLegacy(storedArchive, legacyArchive),
                   collectLiveVanishArchive({
-                    favorites, collections: [], following: followingList,
-                    interactions: interactionList, isInvalidated: isInvalidatedResource,
+                    favorites,
+                    collections: [],
+                    following: followingList,
+                    interactions: interactionList,
+                    isInvalidated: isInvalidatedResource,
                   }),
                 ),
                 favorites,
               ),
             );
-            const vanishedCount = archiveItems.filter(
-              (item) => item.source === "favorites",
-            ).length;
+            const vanishedCount = archiveItems.filter((item) => item.source === "favorites").length;
             const candidates = favorites.filter((item) => Boolean(item.cover));
             setMetrics((current) => ({ ...current, vanishedCount }));
             setFavoriteCoverStats({
@@ -1901,8 +594,12 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
             await setStorageValue<DashboardKpiSnapshot>(DASHBOARD_KPI_SNAPSHOT, {
               at: Date.now(),
               values: {
-                historyCount, favoriteCount, collectionCount: collections.length,
-                collectionResourceCount, followingCount: followingList.length, vanishedCount,
+                historyCount,
+                favoriteCount,
+                collectionCount: collections.length,
+                collectionResourceCount,
+                followingCount: followingList.length,
+                vanishedCount,
               },
             }).catch((error) => console.warn("保存总览 KPI 快照失败:", error));
           } finally {
@@ -1913,10 +610,13 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
           try {
             const [assets, avatarAssets, coverAssets, savedCover, savedCollectionCover] =
               await Promise.all([
-                countAssets(), countAssets("avatar"), countAssets("cover"),
+                countAssets(),
+                countAssets("avatar"),
+                countAssets("cover"),
                 getStorageValue<CoverArchiveProgress | null>(FAV_COVER_ARCHIVE_PROGRESS, null),
                 getStorageValue<CoverArchiveProgress | null>(
-                  COLLECTION_COVER_ARCHIVE_PROGRESS, null,
+                  COLLECTION_COVER_ARCHIVE_PROGRESS,
+                  null,
                 ),
               ]);
             if (!dashboardMountedRef.current) return;
@@ -1952,10 +652,7 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
 
   // 不缓存结果；并发通知合并，读取期间的变化再补读一轮。
   const refresh = useMemo(() => createCoalescedRefresh(loadData), [loadData]);
-  const load = useCallback(
-    (options: { background?: boolean } = {}) => refresh(options),
-    [refresh],
-  );
+  const load = useCallback((options: { background?: boolean } = {}) => refresh(options), [refresh]);
 
   useEffect(() => {
     // 恢复最早的总览刷新方式：每次进入总览都从 IndexedDB 重新读取，
@@ -2001,8 +698,11 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
         return next?.newValue?.status === "completed";
       });
       const dataChanged = [
-        COLLECTION_LATEST_UPDATED_ID, HISTORY_LAST_SYNC, FOLLOWING_LAST_SYNC,
-        FAVORITES_LAST_SYNC, FAVORITES_LAST_FULL_SYNC,
+        COLLECTION_LATEST_UPDATED_ID,
+        HISTORY_LAST_SYNC,
+        FOLLOWING_LAST_SYNC,
+        FAVORITES_LAST_SYNC,
+        FAVORITES_LAST_FULL_SYNC,
       ].some((key) => key in changes);
       if (!completed && !dataChanged) return;
       window.clearTimeout(timer);
@@ -2024,8 +724,7 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
    * 用户不必对着静止的界面干等。
    */
   const refreshArchiveStats = useCallback(async () => {
-    const [savedCover, savedCollectionCover, avatarCount, coverCount, total] =
-      await Promise.all([
+    const [savedCover, savedCollectionCover, avatarCount, coverCount, total] = await Promise.all([
       getStorageValue<CoverArchiveProgress | null>(FAV_COVER_ARCHIVE_PROGRESS, null),
       getStorageValue<CoverArchiveProgress | null>(COLLECTION_COVER_ARCHIVE_PROGRESS, null),
       countAssets("avatar"),
@@ -2071,14 +770,68 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
   const handleSync = useCallback(async () => {
     setSyncing(true);
     setSyncError(null);
+    const completed: string[] = [];
+    const failed: string[] = [];
+    const incomplete: string[] = [];
     try {
-      const response = await browser.runtime.sendMessage({ action: "syncFollowing" });
-      if (!response?.success) throw new Error(response?.error || "关注同步失败");
-      toast.success(response.message ?? "关注同步完成");
+      const tasks = [
+        {
+          name: "历史记录",
+          key: HISTORY_LAST_SYNC,
+          run: () => browser.runtime.sendMessage({ action: "syncHistory", isFullSync: false }),
+        },
+        {
+          name: "关注列表",
+          key: FOLLOWING_LAST_SYNC,
+          run: () => browser.runtime.sendMessage({ action: "syncFollowing" }),
+        },
+        {
+          name: "收藏夹",
+          key: FAVORITES_LAST_SYNC,
+          run: async () => {
+            const folders = await getAllFavFolders();
+            if (folders.length === 0) throw new Error("还没有收藏夹，请先在收藏夹页同步一次");
+            return browser.runtime.sendMessage({
+              action: "syncAllFavoriteFolders",
+              folders: folders.map((folder) => ({ id: folder.id, title: folder.title })),
+              isFullSync: false,
+            });
+          },
+        },
+        {
+          name: "点赞与投币",
+          key: INTERACTIONS_LAST_SYNC,
+          run: () => browser.runtime.sendMessage({ action: "syncInteractions" }),
+        },
+      ];
+
+      for (const task of tasks) {
+        try {
+          const response = await task.run();
+          if (!response?.success) throw new Error(response?.error || `${task.name}同步失败`);
+          await setStorageValue(task.key, Date.now());
+          completed.push(task.name);
+          if (response.status === "incomplete") incomplete.push(task.name);
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : "未知错误";
+          failed.push(`${task.name}：${detail}`);
+        }
+      }
+
       await load({ background: true });
+      if (failed.length === 0 && incomplete.length === 0) {
+        toast.success("全部同步请求已完成");
+      } else if (failed.length === 0) {
+        toast(`四类同步请求已完成，但以下结果可能未完整抓取：${incomplete.join("、")}`);
+      } else {
+        const partial = incomplete.length ? `；结果可能未完整抓取：${incomplete.join("、")}` : "";
+        const summary = `已完成 ${completed.length}/4 类同步请求；${failed.join("；")}${partial}`;
+        setSyncError(summary);
+        toast.error(summary);
+      }
     } catch (error) {
-      const message = error instanceof Error ? error.message : "关注同步失败";
-      setSyncError(`关注同步失败：${message}`);
+      const message = error instanceof Error ? error.message : "未知错误";
+      setSyncError(`全部同步状态刷新失败：${message}`);
       toast.error(message);
     } finally {
       setSyncing(false);
@@ -2118,9 +871,7 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
       }
 
       if (messages.length === 0) {
-        throw new Error(
-          coverResponse?.error ?? collectionResponse?.error ?? "图片归档失败",
-        );
+        throw new Error(coverResponse?.error ?? collectionResponse?.error ?? "图片归档失败");
       }
       toast.success(messages.join("；"));
       await load({ background: true });
@@ -2131,7 +882,10 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
     }
   }, [load]);
 
-  const kpis = useMemo(() => buildDashboardMetrics(metrics, following.length), [metrics, following.length]);
+  const kpis = useMemo(
+    () => buildDashboardMetrics(metrics, following.length),
+    [metrics, following.length],
+  );
 
   const interactionStats = useMemo(() => buildInteractionStats(interactions), [interactions]);
 
@@ -2355,8 +1109,6 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
   );
   const recordStartDay = useMemo(() => earliestEventDay(events), [events]);
 
-  const nextRunAt = lastSyncAt ? lastSyncAt + intervalMinutes * 60 * 1000 : null;
-
   /**
    * 正在归档的任务及其进度。
    *
@@ -2411,7 +1163,6 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
     favoriteCoverStats.total > 0
       ? `${favoriteCoverStats.archived} / ${favoriteCoverStats.total} 条（${favoriteCoverPercent}%）`
       : "—";
-
   const interactionFetched =
     interactionProgress?.types.reduce((sum, item) => sum + item.fetchedCount, 0) ?? 0;
   const interactionProgressText = interactionSyncing
@@ -2421,7 +1172,7 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
     : "";
 
   return (
-    <div className={`ui-glass-scope h-screen overflow-y-auto ${preview ? "dashboard-preview" : ""}`}>
+    <div className="ui-glass-scope dashboard-overview h-screen overflow-y-auto">
       <div className="mx-auto max-w-[1500px] px-6 py-5 lg:px-10">
         {biliLoggedIn === false && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
@@ -2458,25 +1209,19 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
         )}
         <div
           data-tour="dashboard-overview"
-          className={`ui-glass-card ui-glass-header mb-6 flex rounded-xl border border-gray-100 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 ${
-            preview ? "flex-wrap items-center gap-3" : "flex-col justify-between gap-4 md:flex-row md:items-center"
-          }`}
+          className="ui-glass-card ui-glass-header mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-gray-100 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900"
         >
-          <div className={`flex flex-wrap items-center gap-3 ${preview ? "mr-auto" : ""}`}>
+          <div className="mr-auto flex flex-wrap items-center gap-3">
             <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
               <LayoutDashboard className="h-5 w-5 text-pink-500" />
               总览
             </h1>
-            <StylePreviewSwitch {...styleProps} />
           </div>
-          <div className={preview ? "contents" : "flex flex-wrap items-center gap-3"}>
-            {preview ? (
-              <DashboardSyncOverview loggedIn={biliLoggedIn} folderCount={loading ? null : metrics.folderCount} />
-            ) : (
-              <span className="rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
-                {lastSyncAt ? `上次同步 ${formatDateTime(lastSyncAt)}` : "尚未同步过"}
-              </span>
-            )}
+          <div className="contents">
+            <DashboardSyncOverview
+              loggedIn={biliLoggedIn}
+              folderCount={loading ? null : metrics.folderCount}
+            />
             <button
               type="button"
               onClick={handleSync}
@@ -2484,7 +1229,7 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
               className="inline-flex items-center gap-1.5 rounded-full bg-pink-500 px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-pink-600 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-              {syncing ? "同步中…" : preview ? "同步关注列表" : "立即同步"}
+              {syncing ? "同步中…" : "全部同步"}
             </button>
           </div>
         </div>
@@ -2548,8 +1293,10 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
                     />
                     <div className="pointer-events-none flex items-start justify-between gap-2">
                       <div className="min-w-0">
-                        <p className="text-xs text-gray-500 dark:text-neutral-400">{metric.label}</p>
-                        <div className={`mt-1 flex items-baseline gap-1.5 ${formatNumbers ? "flex-wrap" : ""}`}>
+                        <p className="text-xs text-gray-500 dark:text-neutral-400">
+                          {metric.label}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-baseline gap-1.5">
                           <p className="text-xl font-semibold tabular-nums text-gray-900 dark:text-neutral-100">
                             {count(metric.value)}
                           </p>
@@ -2614,8 +1361,8 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
                 <span>完整播放次数是下限。</span>
                 <InfoTip label="观看统计口径">
                   「视频」是去重后的数量，同一视频当天看多次只算 1 个；「完整播放」是进度到达片尾
-                  （≥95% 或接口标记已看完）的次数，同一视频循环播放会分别计数。
-                  两者都只统计视频 / 番剧 / 课程，不含直播与文章。
+                  （≥95% 或接口标记已看完）的次数，同一视频循环播放会分别计数。 两者都只统计视频 /
+                  番剧 / 课程，不含直播与文章。
                   计数来自插件的定时观测：扩展没在运行时的观看看不到，循环短于同步间隔时可能漏采，
                   所以完整播放次数是下限。
                 </InfoTip>
@@ -2662,14 +1409,19 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
 
               <p
                 className={`${TREND_SUMMARY_HEIGHT} mb-2 text-xs text-gray-400
-                  dark:text-neutral-500 ${formatNumbers ? "preview-counts" : ""}`}
+                dark:text-neutral-500 formatted-counts`}
               >
                 窗口内：活跃 <span>{count(windowSummary.activeDays)}</span> 天 · 视频{" "}
                 <span>{count(windowSummary.uniqueContents)}</span> 个 · 完整播放{" "}
                 <span>{count(windowSummary.completedPlays)}</span> 次 · 单日最高{" "}
                 {peakDay ? (
-                  <>{formatDayLabel(peakDay.day)} · <span>{count(peakDay.uniqueContents)}</span> 个视频</>
-                ) : "—"}
+                  <>
+                    {formatDayLabel(peakDay.day)} · <span>{count(peakDay.uniqueContents)}</span>{" "}
+                    个视频
+                  </>
+                ) : (
+                  "—"
+                )}
                 {chartSeries.length > 0 && chartSeries.length < dailySeries.length
                   ? ` · 图表从 ${formatDayLabel(chartSeries[0].day)} 开始`
                   : ""}
@@ -2686,9 +1438,7 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
                   </div>
                 ) : (
                   <>
-                    {trendChart === "bar" ? (
-                      <DailyViewChart points={chartSeries} />
-                    ) : null}
+                    {trendChart === "bar" ? <DailyViewChart points={chartSeries} /> : null}
                     {trendChart === "line" ? (
                       <DailyViewLineChart points={chartSeries} showPoints={viewWindowDays < 90} />
                     ) : null}
@@ -2699,7 +1449,7 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
 
               {/* 「最爱时段」不再单独占一张卡片：它就是这张分布图上的最高点，
                   并成一行显示（右对齐的小结），整块图才能占满整行、24 根柱子全部显示出来。 */}
-              <div className={preview ? "preview-hours" : "mt-4 rounded-xl border border-gray-100 p-4 dark:border-neutral-800"}>
+              <div className="dashboard-hours">
                 <div
                   className={`${HOUR_HEADER_HEIGHT} flex flex-wrap items-baseline
                     justify-between gap-2`}
@@ -2707,7 +1457,7 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
                   {/* 用不同视频数：按记录会被长视频带偏。
                       不再画"星期分布"——周几看得多对回顾没有指导意义，"几点看得多"才有。 */}
                   <p className="flex items-center gap-1.5 text-sm font-medium text-gray-700 dark:text-neutral-200">
-                    {preview ? "时段分布" : "时段分布（个视频）"}
+                    时段分布
                     <InfoTip label="时段分布口径">
                       按每个视频在所选窗口内第一次被看到的时间归入小时；同一视频多次观看只算一次，
                       直播与文章不计入。
@@ -2721,18 +1471,10 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
                     <span className="font-semibold text-gray-900 dark:text-neutral-100">
                       {formatHourWindow(peakHour)}
                     </span>
-                    {peakHour
-                      ? preview
-                        ? ` · ${count(peakHour.views)} 个视频`
-                        : ` · 窗口内共 ${peakHour.views} 个视频`
-                      : " · 窗口内还没有记录"}
+                    {peakHour ? ` · ${count(peakHour.views)} 个视频` : " · 窗口内还没有记录"}
                   </p>
                 </div>
-                <HourSlotChart
-                  values={hourSlots}
-                  labels={hourAxisLabels}
-                  highlight={preview ? peakHour : undefined}
-                />
+                <HourSlotChart values={hourSlots} labels={hourAxisLabels} highlight={peakHour} />
               </div>
 
               <div className="mt-4 grid gap-4 lg:grid-cols-2 lg:items-start">
@@ -2968,7 +1710,6 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
                         },
                       ]}
                     />
-
                   </>
                 )}
               </Panel>
@@ -3090,26 +1831,17 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
               </Panel>
 
               {/* F. 数据健康度 */}
-              <Panel title="数据健康度"
-                loading={followingLoading || archiveLoading || assetsLoading}>
+              <Panel
+                title="数据健康度"
+                loading={followingLoading || archiveLoading || assetsLoading}
+              >
                 <dl className="space-y-2 text-sm">
                   {(
                     [
                       {
-                        label: preview ? "关注列表基线" : "首次基线",
+                        label: "关注列表基线",
                         value: hasBaseline ? "已建立" : "未建立",
                       },
-                      ...(preview ? [] : [
-                        { label: "上次同步", value: formatDateTime(lastSyncAt ?? undefined) },
-                        {
-                          label: "同步间隔",
-                          value:
-                            intervalMinutes >= 60
-                              ? `${Math.round(intervalMinutes / 60)} 小时`
-                              : `${intervalMinutes} 分钟`,
-                        },
-                        { label: "下次同步", value: formatDateTime(nextRunAt ?? undefined) },
-                      ]),
                       {
                         label: "头像缓存（历史）",
                         value: `${avatarAssetCount} 张`,
@@ -3118,10 +1850,11 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
                       {
                         label: "封面归档",
                         value: favoriteCoverCoverage,
-                        tip: `按收藏条目统计：${favoriteCoverStats.archived} / ${favoriteCoverStats.total} 条已有本地封面字节。assets 里另有 ${coverAssetCount} 张封面图片（含合集封面和历史旧图）。${
-                          coverArchivePending > 0 ? `待归档 ${coverArchivePending} 条。` : ""
-                        }`,
+                        tip: `按收藏条目统计：${favoriteCoverStats.archived} / ${favoriteCoverStats.total} 条已有本地封面字节。assets 里另有 ${coverAssetCount} 张封面图片（含合集封面和历史旧图）。`,
                       },
+                      ...(coverArchivePending > 0
+                        ? [{ label: "待归档封面", value: `${coverArchivePending} 条` }]
+                        : []),
                       { label: "图片合计", value: `${assetCount} 张` },
                     ] as Array<{ label: string; value: string; tip?: string }>
                   ).map((row) => (
@@ -3190,7 +1923,7 @@ export const Dashboard = (styleProps: StylePreviewProps) => {
                 </div>
                 {progress?.lastError ? (
                   <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-600 dark:bg-amber-500/10 dark:text-amber-400">
-                    {preview ? "上次关注列表同步出错" : "上次同步出错"}：{progress.lastError}
+                    上次关注列表同步出错：{progress.lastError}
                   </p>
                 ) : null}
               </Panel>

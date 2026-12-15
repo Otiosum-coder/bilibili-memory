@@ -79,7 +79,7 @@ export const DashboardSyncOverview = ({
         aria-controls="dashboard-sync-times"
         onClick={() => setExpanded(!expanded)}
         title="按上次同步记录和设定间隔估算，实际时间可能稍晚。上次记录不代表同步全部成功。"
-        className="inline-flex flex-wrap items-center gap-x-1.5 gap-y-1 rounded-full px-1.5 py-1 text-xs text-gray-600 transition-colors hover:text-pink-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500 dark:text-neutral-300 dark:hover:text-pink-300"
+        className="inline-flex min-h-11 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-xl border border-pink-100/70 bg-white/50 px-3.5 py-2.5 text-sm text-gray-600 shadow-sm transition-colors hover:bg-white/75 hover:text-pink-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500 dark:border-white/10 dark:bg-neutral-900/40 dark:text-neutral-300 dark:hover:bg-neutral-800/60 dark:hover:text-pink-300"
       >
         <Clock3 className="h-3.5 w-3.5 text-pink-500" aria-hidden="true" />
         自动同步
@@ -109,7 +109,7 @@ export const DashboardSyncOverview = ({
             >
               <div className="mb-0.5 flex flex-wrap items-center justify-between gap-x-2">
                 <h2 className="flex items-center gap-1 text-xs font-semibold text-gray-800 dark:text-neutral-100">
-                  <Icon className="h-3.5 w-3.5 text-[var(--preview-accent)]" aria-hidden="true" />
+                  <Icon className="h-3.5 w-3.5 text-[var(--ui-accent)]" aria-hidden="true" />
                   {name}
                 </h2>
                 <span className="text-xs text-gray-500 dark:text-neutral-400">{cadence}</span>
@@ -120,7 +120,7 @@ export const DashboardSyncOverview = ({
                 <span aria-hidden="true">·</span>
                 <span>预计</span>
                 {typeof next === "number" ? (
-                  <span className="font-medium text-[var(--preview-accent)]">
+                  <span className="font-medium text-[var(--ui-accent)]">
                     <SyncTime at={next} now={now} />
                   </span>
                 ) : (

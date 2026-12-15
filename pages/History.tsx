@@ -1,10 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { HistoryItem } from "../components/HistoryItem";
-import {
-  formatPreviewCount,
-  StylePreviewSwitch,
-  type StylePreviewProps,
-} from "../components/StylePreviewSwitch";
+import { formatCount } from "../utils/format";
 import { HistorySyncModal } from "../components/HistorySyncModal";
 import { HistoryViewSettingsModal } from "../components/HistoryViewSettingsModal";
 import type { HistoryViewSettings } from "../components/HistoryViewSettingsModal";
@@ -88,10 +84,8 @@ const HistoryCardSkeleton = () => (
   </div>
 );
 
-export const History = (styleProps: StylePreviewProps) => {
-  const { preview, formatNumbers } = styleProps;
+export const History = () => {
   const [history, setHistory] = useState<HistoryListItem[]>([]);
-  const [groupByDay, setGroupByDay] = useState(true);
   const [keyword, setKeyword] = useState("");
   const [debouncedKeyword] = useDebounce(keyword, 500);
 
@@ -110,7 +104,7 @@ export const History = (styleProps: StylePreviewProps) => {
   const [displayMode, setDisplayMode] = useState<HistoryDisplayMode>("content");
   // null means the stored value is not loaded yet
   const [loadMode, setLoadMode] = useState<"pagination" | "scroll" | null>(null);
-  const grouped = preview && groupByDay && loadMode === "scroll";
+  const grouped = loadMode === "scroll";
   const days = useMemo(
     () => (grouped ? history.map((item) => toDayKey(item.view_at)) : []),
     [grouped, history],
@@ -510,22 +504,10 @@ export const History = (styleProps: StylePreviewProps) => {
                 <h1 className="text-xl font-semibold tracking-[-0.02em] text-gray-950 dark:text-white sm:text-2xl">
                   历史记录
                 </h1>
-                <span className={`whitespace-nowrap text-sm tabular-nums text-gray-500 dark:text-neutral-400 ${formatNumbers ? "preview-counts" : ""}`}>
-                  <span>{formatPreviewCount(totalHistoryCount, formatNumbers)}</span>{" "}
+                <span className="formatted-counts whitespace-nowrap text-sm tabular-nums text-gray-500 dark:text-neutral-400">
+                  <span>{formatCount(totalHistoryCount)}</span>{" "}
                   {displayMode === "visit" ? "次观看" : "个内容"}
                 </span>
-                <StylePreviewSwitch {...styleProps} />
-                {preview && loadMode === "scroll" && (
-                  <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-slate-600 dark:text-neutral-300">
-                    <input
-                      type="checkbox"
-                      className="h-3.5 w-3.5 accent-pink-600"
-                      checked={groupByDay}
-                      onChange={(event) => setGroupByDay(event.target.checked)}
-                    />
-                    按日期分组
-                  </label>
-                )}
               </div>
               <p className="mt-1 hidden text-sm text-gray-500 dark:text-neutral-400 sm:block">
                 搜索、筛选并管理你的本地观看记录
@@ -861,7 +843,6 @@ export const History = (styleProps: StylePreviewProps) => {
                     item={item}
                     displayMode={displayMode}
                     grouped={grouped}
-                    preview={preview}
                     onDelete={() => handleHistoryDelete(item)}
                   />
                 </React.Fragment>

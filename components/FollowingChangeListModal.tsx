@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { X } from "lucide-react";
+import { Modal } from "./Modal";
 import {
   CHANGE_TYPE_COLOR,
   CHANGE_TYPE_LABEL,
@@ -63,25 +64,12 @@ export const FollowingChangeListModal = ({
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (keyboardEvent: KeyboardEvent) => {
-      if (keyboardEvent.key !== "Escape") return;
-      onClose();
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [onClose, open]);
-
   const counts = useMemo(() => countEventsByType(events), [events]);
   const matches = useMemo(
     () => (filter === "all" ? events : events.filter((event) => event.type === filter)),
     [events, filter],
   );
-  const visible = useMemo(
-    () => buildRecentEvents(matches, visibleCount),
-    [matches, visibleCount],
-  );
+  const visible = useMemo(() => buildRecentEvents(matches, visibleCount), [matches, visibleCount]);
   const total = matches.length;
   const hasMore = total > visible.length;
 
@@ -114,124 +102,119 @@ export const FollowingChangeListModal = ({
     return () => observer.disconnect();
   }, [hasMore, open, visible.length]);
 
-  if (!open) return null;
-
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm animate-in fade-in duration-200"
-      onMouseDown={(mouseEvent) => {
-        if (mouseEvent.target === mouseEvent.currentTarget) onClose();
-      }}
+    <Modal
+      open={open}
+      onClose={onClose}
+      labelledBy="following-change-list-title"
+      closeLabel="关闭全部变动"
+      size="2xl"
+      hideCloseButton
+      panelClassName="relative flex max-h-[85vh] w-full flex-col rounded-xl border border-transparent bg-white shadow-xl dark:border-neutral-800 dark:bg-neutral-900"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="following-change-list-title"
-        className="flex max-h-[85vh] w-full max-w-2xl flex-col rounded-xl border border-transparent bg-white shadow-xl dark:border-neutral-800 dark:bg-neutral-900"
-      >
-        <div className="flex items-start justify-between gap-3 border-b border-gray-100 p-5 dark:border-neutral-800">
-          <div>
-            <h2
-              id="following-change-list-title"
-              className="text-lg font-bold text-gray-900 dark:text-neutral-100"
-            >
-              全部变动
-            </h2>
-            <p className="mt-1 text-xs text-gray-500 dark:text-neutral-400">
-              共 {events.length} 条记录。改名的具体时间 B 站不提供，这里的时间是本地**首次观测到**的时刻。
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
-            aria-label="关闭全部变动"
+      <div className="flex items-start justify-between gap-3 border-b border-gray-100 p-5 dark:border-neutral-800">
+        <div>
+          <h2
+            id="following-change-list-title"
+            className="text-lg font-bold text-gray-900 dark:text-neutral-100"
           >
-            <X className="h-4 w-4" />
-          </button>
+            全部变动
+          </h2>
+          <p className="mt-1 text-xs text-gray-500 dark:text-neutral-400">
+            共 {events.length} 条记录。改名的具体时间 B
+            站不提供，这里的时间是本地**首次观测到**的时刻。
+          </p>
         </div>
-
-        {/* 类型筛选。计数必须有：不显示数量时用户不知道点下去有没有内容 */}
-        <div className="flex flex-wrap items-center gap-1 border-b border-gray-100 px-5 py-3 dark:border-neutral-800">
-          {filterOptions.map((option) => {
-            const active = filter === option.value;
-            return (
-              <button
-                key={option.value}
-                type="button"
-                onClick={() => {
-                  setFilter(option.value);
-                  setVisibleCount(PAGE_SIZE);
-                  if (scrollRef.current) scrollRef.current.scrollTop = 0;
-                }}
-                aria-pressed={active}
-                className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
-                  active
-                    ? "bg-pink-50 font-medium text-pink-600 dark:bg-pink-500/10 dark:text-pink-400"
-                    : "text-gray-500 hover:bg-gray-100 dark:text-neutral-400 dark:hover:bg-neutral-800"
-                }`}
-              >
-                {option.label}
-                <span className="ml-1 tabular-nums opacity-60">{option.count}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
-          {total === 0 ? (
-            <p className="py-10 text-center text-sm text-gray-400 dark:text-neutral-500">
-              这一类暂时没有变动
-            </p>
-          ) : (
-            <ul className="space-y-1">
-              {visible.map((event) => (
-                <li key={event.event_id}>
-                  <button
-                    type="button"
-                    onClick={() => onSelectEvent(event)}
-                    title="查看这次变动的明细"
-                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500 dark:hover:bg-neutral-800/70"
-                  >
-                    <span
-                      className="shrink-0 rounded px-1.5 py-0.5 text-xs text-white"
-                      style={{ backgroundColor: CHANGE_TYPE_COLOR[event.type] }}
-                    >
-                      {CHANGE_TYPE_LABEL[event.type]}
-                    </span>
-                    <span className="min-w-0 flex-1 truncate text-gray-700 dark:text-neutral-200">
-                      {event.previous_name && event.type === "renamed"
-                        ? `${event.previous_name} → ${event.name}`
-                        : event.name || `UID ${event.mid}`}
-                    </span>
-                    <span className="shrink-0 text-xs tabular-nums text-gray-400 dark:text-neutral-500">
-                      {formatRelativeDay(event.day)}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-
-          {/* 哨兵 + 兜底按钮。数据少到没有滚动条时只有按钮能继续加载 */}
-          {hasMore ? (
-            <div ref={sentinelRef} className="px-2 py-3">
-              <button
-                type="button"
-                onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
-                className="w-full rounded-md border border-gray-200 px-3 py-2 text-xs text-gray-600 transition-colors hover:border-pink-300 hover:text-pink-500 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-pink-500/50 dark:hover:text-pink-400"
-              >
-                加载更多（还有 {total - visible.length} 条）
-              </button>
-            </div>
-          ) : (
-            <p className="px-2 py-3 text-center text-xs text-gray-400 dark:text-neutral-500">
-              已显示全部 {total} 条
-            </p>
-          )}
-        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700 dark:text-neutral-500 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+          aria-label="关闭全部变动"
+        >
+          <X className="h-4 w-4" />
+        </button>
       </div>
-    </div>
+
+      {/* 类型筛选。计数必须有：不显示数量时用户不知道点下去有没有内容 */}
+      <div className="flex flex-wrap items-center gap-1 border-b border-gray-100 px-5 py-3 dark:border-neutral-800">
+        {filterOptions.map((option) => {
+          const active = filter === option.value;
+          return (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => {
+                setFilter(option.value);
+                setVisibleCount(PAGE_SIZE);
+                if (scrollRef.current) scrollRef.current.scrollTop = 0;
+              }}
+              aria-pressed={active}
+              className={`rounded-full px-2.5 py-1 text-xs transition-colors ${
+                active
+                  ? "bg-pink-50 font-medium text-pink-600 dark:bg-pink-500/10 dark:text-pink-400"
+                  : "text-gray-500 hover:bg-gray-100 dark:text-neutral-400 dark:hover:bg-neutral-800"
+              }`}
+            >
+              {option.label}
+              <span className="ml-1 tabular-nums opacity-60">{option.count}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+        {total === 0 ? (
+          <p className="py-10 text-center text-sm text-gray-400 dark:text-neutral-500">
+            这一类暂时没有变动
+          </p>
+        ) : (
+          <ul className="space-y-1">
+            {visible.map((event) => (
+              <li key={event.event_id}>
+                <button
+                  type="button"
+                  onClick={() => onSelectEvent(event)}
+                  title="查看这次变动的明细"
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pink-500 dark:hover:bg-neutral-800/70"
+                >
+                  <span
+                    className="shrink-0 rounded px-1.5 py-0.5 text-xs text-white"
+                    style={{ backgroundColor: CHANGE_TYPE_COLOR[event.type] }}
+                  >
+                    {CHANGE_TYPE_LABEL[event.type]}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-gray-700 dark:text-neutral-200">
+                    {event.previous_name && event.type === "renamed"
+                      ? `${event.previous_name} → ${event.name}`
+                      : event.name || `UID ${event.mid}`}
+                  </span>
+                  <span className="shrink-0 text-xs tabular-nums text-gray-400 dark:text-neutral-500">
+                    {formatRelativeDay(event.day)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {/* 哨兵 + 兜底按钮。数据少到没有滚动条时只有按钮能继续加载 */}
+        {hasMore ? (
+          <div ref={sentinelRef} className="px-2 py-3">
+            <button
+              type="button"
+              onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}
+              className="w-full rounded-md border border-gray-200 px-3 py-2 text-xs text-gray-600 transition-colors hover:border-pink-300 hover:text-pink-500 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-pink-500/50 dark:hover:text-pink-400"
+            >
+              加载更多（还有 {total - visible.length} 条）
+            </button>
+          </div>
+        ) : (
+          <p className="px-2 py-3 text-center text-xs text-gray-400 dark:text-neutral-500">
+            已显示全部 {total} 条
+          </p>
+        )}
+      </div>
+    </Modal>
   );
 };
 

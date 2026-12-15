@@ -35,7 +35,6 @@ import {
 import {
   Folder,
   Video,
-  Search,
   X,
   ChevronDownIcon,
   CloudDownload,
@@ -46,6 +45,7 @@ import {
   Copy,
 } from "lucide-react";
 import { Pagination } from "../components/Pagination";
+import { ContentSearchBar, type ContentSearchType } from "../components/ContentSearchBar";
 import { buildRecoveryStats } from "../utils/favRecovery";
 import {
   buildResourceCopyText,
@@ -232,7 +232,7 @@ export const Favorites = () => {
   const [loading, setLoading] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [keyword, setKeyword] = useState("");
-  const [searchType, setSearchType] = useState<"all" | "title" | "up" | "bvid" | "avid">("all");
+  const [searchType, setSearchType] = useState<ContentSearchType>("all");
   const [isSearchKindDropdownOpen, setIsSearchKindDropdownOpen] = useState(false);
   const [syncTargetFolder, setSyncTargetFolder] = useState<FavoriteFolder | null>(null);
   const [isAllFoldersSyncOpen, setIsAllFoldersSyncOpen] = useState(false);
@@ -378,9 +378,7 @@ export const Favorites = () => {
       if (attached) {
         const rateLimited = typeof stored.rateLimited === "number" ? stored.rateLimited : 0;
         if (rateLimited > 0) {
-          toast.success(
-            `失效内容恢复已完成，${rateLimited} 条因限流未完成，建议稍后重试`,
-          );
+          toast.success(`失效内容恢复已完成，${rateLimited} 条因限流未完成，建议稍后重试`);
         } else {
           toast.success("失效内容恢复已完成");
         }
@@ -751,9 +749,7 @@ export const Favorites = () => {
       if (response.attempted === 0) {
         toast("没有需要恢复的条目：失效内容都已有本地数据");
       } else if (response.recovered === 0) {
-        toast(
-          `查询 ${response.attempted} 条，第三方档案中都没有记录（数据源限制，非故障）`,
-        );
+        toast(`查询 ${response.attempted} 条，第三方档案中都没有记录（数据源限制，非故障）`);
       } else {
         toast.success(response.message ?? `已恢复 ${response.recovered} 条`);
       }
@@ -1004,7 +1000,9 @@ export const Favorites = () => {
     allSyncProgress?.status === "error"
       ? allSyncProgress.message || "全部收藏夹同步失败"
       : allSyncProgress && (allSyncProgress.failedFolders?.length ?? 0) > 0
-        ? `${allSyncProgress.failedFolders?.length ?? 0} 个收藏夹同步失败：${(allSyncProgress.failedFolders ?? [])
+        ? `${allSyncProgress.failedFolders?.length ?? 0} 个收藏夹同步失败：${(
+            allSyncProgress.failedFolders ?? []
+          )
             .slice(0, 2)
             .map((folder) => `「${folder.title}」${folder.error}`)
             .join("；")}`
@@ -1314,8 +1312,7 @@ export const Favorites = () => {
                   已失效 {recoveryStats.invalid} 条
                   {recoveryStats.invalid > 0 ? (
                     <>
-                      {" · "}已有本地数据 {recoveryStats.intact} 条
-                      {" · "}
+                      {" · "}已有本地数据 {recoveryStats.intact} 条{" · "}
                       <span
                         className={
                           recoveryStats.pending > 0
@@ -1327,7 +1324,9 @@ export const Favorites = () => {
                       </span>
                     </>
                   ) : null}
-                  {recoveryResult ? ` · 上轮查询 ${recoveryResult.attempted}、恢复 ${recoveryResult.recovered}` : ""}
+                  {recoveryResult
+                    ? ` · 上轮查询 ${recoveryResult.attempted}、恢复 ${recoveryResult.recovered}`
+                    : ""}
                   {recoveryStats.pending > 0 && !isRecovering && !recoveryResult ? (
                     <span className="ml-1 font-medium text-[#fb7299]">
                       ← 点左侧按钮开始恢复（不会自动运行）
@@ -1336,91 +1335,31 @@ export const Favorites = () => {
                 </span>
               </div>
 
-              <div className="relative w-full md:max-w-xl group flex items-center bg-gray-50 dark:bg-neutral-800 border border-gray-200 dark:border-neutral-700 rounded-full transition-all duration-300 shadow-sm hover:shadow-md focus-within:bg-white dark:focus-within:bg-neutral-800 focus-within:ring-2 focus-within:ring-blue-100 dark:focus-within:ring-blue-500/20 focus-within:border-blue-400 dark:focus-within:border-blue-500">
-                {/* 搜索类型下拉 */}
-                <div className="relative">
-                  <button
-                    className="pl-4 pr-3 py-2 text-sm text-gray-600 dark:text-neutral-300 font-medium cursor-pointer border-r border-gray-200 dark:border-neutral-700 hover:text-blue-600 dark:hover:text-blue-400 flex items-center gap-1 transition-colors whitespace-nowrap"
-                    onClick={() => setIsSearchKindDropdownOpen(!isSearchKindDropdownOpen)}
-                  >
-                    <span>
-                      {searchType === "all" && "综合"}
-                      {searchType === "title" && "标题"}
-                      {searchType === "up" && "UP主"}
-                      {searchType === "bvid" && "BV号"}
-                      {searchType === "avid" && "AV号"}
-                    </span>
-                    <ChevronDownIcon className="w-3 h-3 text-gray-400 dark:text-neutral-500" />
-                  </button>
-
-                  {isSearchKindDropdownOpen && (
-                    <>
-                      <div
-                        className="fixed inset-0 z-10"
-                        onClick={() => setIsSearchKindDropdownOpen(false)}
-                      ></div>
-                      <div className="absolute top-full left-0 mt-2 w-28 bg-white dark:bg-neutral-900 rounded-lg shadow-lg border border-gray-100 dark:border-neutral-800 py-1 z-20 animate-in fade-in zoom-in-95 duration-200 overflow-hidden">
-                        {[
-                          { value: "all", label: "综合搜索" },
-                          { value: "title", label: "视频标题" },
-                          { value: "up", label: "UP主" },
-                          { value: "bvid", label: "视频BV号" },
-                          { value: "avid", label: "视频AV号" },
-                        ].map((option) => (
-                          <button
-                            key={option.value}
-                            className={`w-full text-left px-4 py-2 text-sm transition-colors ${
-                              searchType === option.value
-                                ? "bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium"
-                                : "text-gray-600 dark:text-neutral-300 hover:bg-gray-50 dark:hover:bg-neutral-800"
-                            }`}
-                            onClick={() => {
-                              setSearchType(option.value as any);
-                              setIsSearchKindDropdownOpen(false);
-                            }}
-                          >
-                            {option.label}
-                          </button>
-                        ))}
-                      </div>
-                    </>
-                  )}
-                </div>
-
-                <input
-                  type="text"
-                  className="flex-1 bg-transparent border-none focus:ring-0 pl-4 pr-10 py-2 text-sm text-gray-700 dark:text-neutral-100 placeholder-gray-400 dark:placeholder-neutral-500 focus:outline-none"
-                  placeholder={
-                    searchType === "bvid"
-                      ? "输入BV号..."
-                      : searchType === "avid"
-                        ? "输入AV号..."
-                        : searchType === "up"
-                          ? "输入UP主名称..."
-                          : "搜索..."
-                  }
-                  value={keyword}
-                  onChange={(e) => {
-                    setKeyword(e.target.value);
-                    setCurrentPage(1);
-                  }}
-                />
-                {keyword ? (
-                  <button
-                    onClick={() => {
-                      setKeyword("");
-                      setCurrentPage(1);
-                    }}
-                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 dark:text-neutral-500 hover:text-gray-600 dark:hover:text-neutral-300 transition-colors"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                ) : (
-                  <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
-                    <Search className="h-4 w-4 text-gray-400 dark:text-neutral-500" />
-                  </div>
-                )}
-              </div>
+              <ContentSearchBar
+                className="w-full md:max-w-xl"
+                searchType={searchType}
+                onSearchTypeChange={(type) => {
+                  setSearchType(type);
+                  setCurrentPage(1);
+                }}
+                isMenuOpen={isSearchKindDropdownOpen}
+                onMenuOpenChange={setIsSearchKindDropdownOpen}
+                keyword={keyword}
+                onKeywordChange={(value) => {
+                  setKeyword(value);
+                  setCurrentPage(1);
+                }}
+                placeholder={
+                  searchType === "bvid"
+                    ? "输入 BV 号"
+                    : searchType === "avid"
+                      ? "输入 AV 号"
+                      : searchType === "up"
+                        ? "输入 UP 主名称"
+                        : "搜索..."
+                }
+                ariaLabel="搜索收藏夹内容"
+              />
             </div>
           )}
 
@@ -1549,7 +1488,8 @@ export const Favorites = () => {
                       <p>{keyword ? "没有匹配的收藏内容" : "这个收藏夹是空的"}</p>
                       {!keyword ? (
                         <p className="mt-2 text-xs">
-                          可能是还没同步过，也可能 B 站端确实没有内容。点左侧「同步所有」或单个收藏夹的同步按钮。
+                          可能是还没同步过，也可能 B
+                          站端确实没有内容。点左侧「同步所有」或单个收藏夹的同步按钮。
                         </p>
                       ) : null}
                     </div>

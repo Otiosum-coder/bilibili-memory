@@ -54,12 +54,11 @@ import { HIDEABLE_MENU_TITLES, SIDEBAR_MENU_TITLES } from "../components/Sidebar
 import { checkStorageHealth, formatStorageSize, StorageHealthReport } from "../utils/storageHealth";
 import { buildStorageBreakdown, type StorageBreakdown } from "../utils/storageBreakdown";
 import { StorageBreakdownModal } from "../components/StorageBreakdownModal";
+import { Modal } from "../components/Modal";
+import { Switch } from "../components/Switch";
+import { SyncSettingCard } from "../components/SyncSettingCard";
 import { Checkbox } from "../components/Checkbox";
-import {
-  formatPreviewCount,
-  StylePreviewSwitch,
-  type StylePreviewProps,
-} from "../components/StylePreviewSwitch";
+import { formatCount } from "../utils/format";
 
 /**
  * 历史记录同步间隔预设。
@@ -75,8 +74,6 @@ const SYNC_INTERVAL_PRESETS = [
   { minutes: 60, label: "1 小时" },
 ];
 
-/** 关注列表同步间隔预设（分钟） */
-const FOLLOWING_INTERVAL_PRESETS = [360, 720, 1440, 4320];
 const FOLLOWING_INTERVAL_LABELS: Record<number, string> = {
   360: "每 6 小时",
   720: "每 12 小时",
@@ -90,7 +87,6 @@ const FOLLOWING_INTERVAL_LABELS: Record<number, string> = {
  * 比关注列表稀：收藏夹的增量同步很便宜（拉到本地边界就停），
  * 但**全量**要翻完整个收藏夹并逐条探测消失条目，所以只在 7 天一次的全量里做判定。
  */
-const FAV_INTERVAL_PRESETS = [360, 720, 1440, 4320, 10080];
 const FAV_INTERVAL_LABELS: Record<number, string> = {
   360: "每 6 小时",
   720: "每 12 小时",
@@ -105,7 +101,6 @@ const FAV_INTERVAL_LABELS: Record<number, string> = {
  * 刻意比关注列表密得多：B 站只保留最近 20 条，两次同步之间新增的点赞一旦把旧条目挤出窗口，
  * 那条记录就永远拿不回来了。所以默认 3 小时，而不是每天。
  */
-const INTERACTION_INTERVAL_PRESETS = [60, 180, 360, 720, 1440];
 const INTERACTION_INTERVAL_LABELS: Record<number, string> = {
   60: "每 1 小时",
   180: "每 3 小时",
@@ -149,35 +144,7 @@ const DANGER_COPY: Record<
   },
 };
 
-const formatSyncTime = (timestamp: number | null): string => {
-  if (!timestamp) return "尚未同步";
-  return new Date(timestamp).toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
-};
-
-const formatNextSync = (
-  timestamp: number | null,
-  intervalMinutes: number,
-  enabled = true,
-): string => {
-  if (!enabled) return "自动同步已关闭";
-  if (!timestamp || !Number.isFinite(intervalMinutes) || intervalMinutes <= 0) return "等待首次同步";
-  return `约 ${new Date(timestamp + intervalMinutes * 60_000).toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  })}`;
-};
-
-const Settings = (styleProps: StylePreviewProps) => {
-  const { preview, formatNumbers } = styleProps;
+const Settings = () => {
   const [dangerAction, setDangerAction] = useState<DangerAction | null>(null);
   const [dangerConfirmText, setDangerConfirmText] = useState("");
   const [syncBusy, setSyncBusy] = useState<Record<SettingsSyncKey, boolean>>({
@@ -185,12 +152,6 @@ const Settings = (styleProps: StylePreviewProps) => {
     following: false,
     favorites: false,
     interactions: false,
-  });
-  const [lastSyncMap, setLastSyncMap] = useState<Record<SettingsSyncKey, number | null>>({
-    history: null,
-    following: null,
-    favorites: null,
-    interactions: null,
   });
   const [isHideUserInfo, setIsHideUserInfo] = useState(false);
   const [hiddenMenus, setHiddenMenus] = useState<string[]>([]);
@@ -211,6 +172,7 @@ const Settings = (styleProps: StylePreviewProps) => {
   const [resetSucceeded, setResetSucceeded] = useState(false);
   const [isResetLoading, setIsResetLoading] = useState(false);
   const [resetStatus, setResetStatus] = useState("");
+  const dangerInputRef = useRef<HTMLInputElement>(null);
 
   const [syncInterval, setSyncInterval] = useState<number | string>(1);
   const [customIntervalOpen, setCustomIntervalOpen] = useState(false);
@@ -267,18 +229,6 @@ const Settings = (styleProps: StylePreviewProps) => {
         HISTORY_EVENT_MIGRATION_REPORT,
         {},
       );
-      const [historyLast, followingLast, favoritesLast, interactionsLast] = await Promise.all([
-        getStorageValue<number | null>(HISTORY_LAST_SYNC, null),
-        getStorageValue<number | null>(FOLLOWING_LAST_SYNC, null),
-        getStorageValue<number | null>(FAVORITES_LAST_SYNC, null),
-        getStorageValue<number | null>(INTERACTIONS_LAST_SYNC, null),
-      ]);
-      setLastSyncMap({
-        history: historyLast,
-        following: followingLast,
-        favorites: favoritesLast,
-        interactions: interactionsLast,
-      });
       setHistoryMigrationSkipped(Number(migrationReport.skipped) || 0);
       if (showSuccess) toast.success("存储保护状态已刷新");
     } catch (error) {
@@ -382,7 +332,9 @@ const Settings = (styleProps: StylePreviewProps) => {
       setSyncInterval(storedSyncInterval);
       setFavAutoSync(storedFavAuto);
       setFavIntervalMinutes(
-        Number(storedFavInterval) > 0 ? Number(storedFavInterval) : DEFAULT_FAV_SYNC_INTERVAL_MINUTES,
+        Number(storedFavInterval) > 0
+          ? Number(storedFavInterval)
+          : DEFAULT_FAV_SYNC_INTERVAL_MINUTES,
       );
       setFollowingAutoSync(storedFollowingAuto);
       setFollowingIntervalMinutes(
@@ -534,8 +486,7 @@ const Settings = (styleProps: StylePreviewProps) => {
     setDraggedMenu(null);
   };
 
-  const handleFollowingAutoSyncChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const next = e.target.checked;
+  const handleFollowingAutoSyncChange = async (next: boolean) => {
     setFollowingAutoSync(next);
     await setStorageValue(FOLLOWING_AUTO_SYNC_ENABLED, next);
   };
@@ -577,8 +528,7 @@ const Settings = (styleProps: StylePreviewProps) => {
     toast.success("已开启关注列表曾用名查询");
   };
 
-  const handleInteractionAutoSyncChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const next = e.target.checked;
+  const handleInteractionAutoSyncChange = async (next: boolean) => {
     setInteractionAutoSync(next);
     await setStorageValue(INTERACTIONS_AUTO_SYNC_ENABLED, next);
   };
@@ -590,17 +540,15 @@ const Settings = (styleProps: StylePreviewProps) => {
 
   /** 通知分项开关：四个分项共用一个写库逻辑 */
   const handleNotifyChange = async (
-    e: React.ChangeEvent<HTMLInputElement>,
+    next: boolean,
     key: string,
     apply: (value: boolean) => void,
   ) => {
-    const next = e.target.checked;
     apply(next);
     await setStorageValue(key, next);
   };
 
-  const handleFavAutoSyncChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const next = e.target.checked;
+  const handleFavAutoSyncChange = async (next: boolean) => {
     setFavAutoSync(next);
     await setStorageValue(FAVORITES_AUTO_SYNC_ENABLED, next);
   };
@@ -681,7 +629,6 @@ const Settings = (styleProps: StylePreviewProps) => {
       }
 
       const now = Date.now();
-      setLastSyncMap((current) => ({ ...current, [key]: now }));
       const storageKey =
         key === "history"
           ? HISTORY_LAST_SYNC
@@ -738,7 +685,6 @@ const Settings = (styleProps: StylePreviewProps) => {
       <div className="mb-6">
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-xl font-bold text-gray-900 dark:text-neutral-100">设置</h1>
-          <StylePreviewSwitch {...styleProps} />
         </div>
         <p className="mt-1 text-sm text-gray-500 dark:text-neutral-400">
           数据、同步与界面偏好。改动会立即生效，不需要保存。
@@ -809,8 +755,8 @@ const Settings = (styleProps: StylePreviewProps) => {
                   <div className="flex items-center justify-between">
                     <span className="text-gray-500 dark:text-neutral-400">历史记录</span>
                     <span className="font-medium text-gray-700 dark:text-neutral-200">
-                      {formatPreviewCount(historyCounts.content, formatNumbers)} 个内容 ·{" "}
-                      {formatPreviewCount(historyCounts.visit, formatNumbers)} 条观看记录
+                      {formatCount(historyCounts.content)} 个内容 ·{" "}
+                      {formatCount(historyCounts.visit)} 条观看记录
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
@@ -832,11 +778,6 @@ const Settings = (styleProps: StylePreviewProps) => {
                     查看存储明细
                   </button>
 
-                  {storageHealth.unlimitedStorageGranted && !storageHealth.persisted ? (
-                    <p className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-700 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-300">
-                      unlimitedStorage 权限已生效；浏览器未单独标记持久化存储不影响扩展存储保护。
-                    </p>
-                  ) : null}
                   {!storageHealth.storageProtected ? (
                     <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300">
                       未检测到 unlimitedStorage 权限或持久化存储，请重新加载扩展，并定期备份。
@@ -1007,7 +948,6 @@ const Settings = (styleProps: StylePreviewProps) => {
                     onChange={handleHideUserInfoChange}
                   />
                 </div>
-
               </div>
             </div>
           </div>
@@ -1097,16 +1037,6 @@ const Settings = (styleProps: StylePreviewProps) => {
               </div>
             ) : null}
 
-            {!preview && (
-              <div className="mt-4 grid grid-cols-2 gap-2 rounded-lg bg-white/70 px-3 py-2 text-xs dark:bg-neutral-950/50">
-                <span className="text-gray-500 dark:text-neutral-400">
-                  上次：{formatSyncTime(lastSyncMap.history)}
-                </span>
-                <span className="text-right text-gray-500 dark:text-neutral-400">
-                  下次：{formatNextSync(lastSyncMap.history, Number(syncInterval))}
-                </span>
-              </div>
-            )}
             <p className="mt-3 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">
               间隔越短，重复观看越不容易漏记，但请求 B站 也越频繁。后台每分钟检查一次，到点才抓取。
             </p>
@@ -1123,179 +1053,40 @@ const Settings = (styleProps: StylePreviewProps) => {
             </div>
 
             <div className="divide-y divide-gray-100 dark:divide-neutral-800">
-              <div className="p-5">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-medium text-gray-800 dark:text-neutral-100">关注列表</p>
-                    <p className="mt-1 text-xs text-gray-500 dark:text-neutral-400">
-                      取关、改名、注销只在同步时才会被发现
-                    </p>
-                  </div>
-                  <label className="relative mt-0.5 inline-flex shrink-0 cursor-pointer items-center">
-                    <input
-                      type="checkbox"
-                      className="peer sr-only"
-                      checked={followingAutoSync}
-                      onChange={handleFollowingAutoSyncChange}
-                    />
-                    <div className="h-6 w-11 rounded-full bg-gray-200 after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:border after:border-gray-300 after:bg-white after:transition-all after:content-[''] peer-checked:after:translate-x-full peer-checked:after:border-white peer-checked:bg-blue-600 dark:bg-neutral-700 dark:after:border-neutral-600"></div>
-                  </label>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {FOLLOWING_INTERVAL_PRESETS.map((minutes) => (
-                    <button
-                      key={minutes}
-                      type="button"
-                      disabled={!followingAutoSync}
-                      onClick={() => void handleFollowingIntervalChange(minutes)}
-                      className={`rounded-full px-3 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                        followingIntervalMinutes === minutes
-                          ? "bg-blue-50 font-medium text-blue-600 dark:bg-blue-500/10 dark:text-blue-300"
-                          : "text-gray-500 hover:bg-gray-100 dark:text-neutral-400 dark:hover:bg-neutral-800"
-                      }`}
-                    >
-                      {FOLLOWING_INTERVAL_LABELS[minutes]}
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-neutral-400">
-                  {!preview && (
-                    <span>
-                      上次：{formatSyncTime(lastSyncMap.following)} · 下次：
-                      {formatNextSync(lastSyncMap.following, followingIntervalMinutes, followingAutoSync)}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void runManualSync("following")}
-                    disabled={syncBusy.following}
-                    className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-2.5 py-1 text-xs text-gray-600 transition-colors hover:border-blue-300 hover:text-blue-600 disabled:opacity-60 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-blue-500/40"
-                  >
-                    {syncBusy.following ? (
-                      <LoaderCircle className="h-3 w-3 animate-spin" />
-                    ) : (
-                      <RefreshCw className="h-3 w-3" />
-                    )}
-                    {syncBusy.following ? "同步中…" : "立即同步"}
-                  </button>
-                </div>
-              </div>
-
-              <div className="p-5">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-medium text-gray-800 dark:text-neutral-100">收藏夹</p>
-                    <p className="mt-1 text-xs text-gray-500 dark:text-neutral-400">
-                      日常增量，每 7 天一次全量来发现消失内容
-                    </p>
-                  </div>
-                  <label className="relative mt-0.5 inline-flex shrink-0 cursor-pointer items-center">
-                    <input
-                      type="checkbox"
-                      className="peer sr-only"
-                      checked={favAutoSync}
-                      onChange={handleFavAutoSyncChange}
-                    />
-                    <div className="h-6 w-11 rounded-full bg-gray-200 after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:border after:border-gray-300 after:bg-white after:transition-all after:content-[''] peer-checked:after:translate-x-full peer-checked:after:border-white peer-checked:bg-blue-600 dark:bg-neutral-700 dark:after:border-neutral-600"></div>
-                  </label>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {FAV_INTERVAL_PRESETS.map((minutes) => (
-                    <button
-                      key={minutes}
-                      type="button"
-                      disabled={!favAutoSync}
-                      onClick={() => void handleFavIntervalChange(minutes)}
-                      className={`rounded-full px-3 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                        favIntervalMinutes === minutes
-                          ? "bg-blue-50 font-medium text-blue-600 dark:bg-blue-500/10 dark:text-blue-300"
-                          : "text-gray-500 hover:bg-gray-100 dark:text-neutral-400 dark:hover:bg-neutral-800"
-                      }`}
-                    >
-                      {FAV_INTERVAL_LABELS[minutes]}
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-neutral-400">
-                  {!preview && (
-                    <span>
-                      上次：{formatSyncTime(lastSyncMap.favorites)} · 下次：
-                      {formatNextSync(lastSyncMap.favorites, favIntervalMinutes, favAutoSync)}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void runManualSync("favorites")}
-                    disabled={syncBusy.favorites}
-                    className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-2.5 py-1 text-xs text-gray-600 transition-colors hover:border-blue-300 hover:text-blue-600 disabled:opacity-60 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-blue-500/40"
-                  >
-                    {syncBusy.favorites ? (
-                      <LoaderCircle className="h-3 w-3 animate-spin" />
-                    ) : (
-                      <RefreshCw className="h-3 w-3" />
-                    )}
-                    {syncBusy.favorites ? "同步中…" : "立即同步"}
-                  </button>
-                </div>
-              </div>
-
-              <div className="p-5">
-                <div className="flex items-start justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-medium text-gray-800 dark:text-neutral-100">点赞与投币</p>
-                    <p className="mt-1 text-xs text-gray-500 dark:text-neutral-400">
-                      B站 只保留最近 20 条，间隔太长会永久漏记
-                    </p>
-                  </div>
-                  <label className="relative mt-0.5 inline-flex shrink-0 cursor-pointer items-center">
-                    <input
-                      type="checkbox"
-                      className="peer sr-only"
-                      checked={interactionAutoSync}
-                      onChange={handleInteractionAutoSyncChange}
-                    />
-                    <div className="h-6 w-11 rounded-full bg-gray-200 after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:border after:border-gray-300 after:bg-white after:transition-all after:content-[''] peer-checked:after:translate-x-full peer-checked:after:border-white peer-checked:bg-pink-500 dark:bg-neutral-700 dark:after:border-neutral-600"></div>
-                  </label>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {INTERACTION_INTERVAL_PRESETS.map((minutes) => (
-                    <button
-                      key={minutes}
-                      type="button"
-                      disabled={!interactionAutoSync}
-                      onClick={() => void handleInteractionIntervalChange(minutes)}
-                      className={`rounded-full px-3 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                        interactionIntervalMinutes === minutes
-                          ? "bg-pink-50 font-medium text-pink-600 dark:bg-pink-500/10 dark:text-pink-300"
-                          : "text-gray-500 hover:bg-gray-100 dark:text-neutral-400 dark:hover:bg-neutral-800"
-                      }`}
-                    >
-                      {INTERACTION_INTERVAL_LABELS[minutes]}
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-neutral-400">
-                  {!preview && (
-                    <span>
-                      上次：{formatSyncTime(lastSyncMap.interactions)} · 下次：
-                      {formatNextSync(lastSyncMap.interactions, interactionIntervalMinutes, interactionAutoSync)}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void runManualSync("interactions")}
-                    disabled={syncBusy.interactions}
-                    className="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-2.5 py-1 text-xs text-gray-600 transition-colors hover:border-pink-300 hover:text-pink-600 disabled:opacity-60 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-pink-500/40"
-                  >
-                    {syncBusy.interactions ? (
-                      <LoaderCircle className="h-3 w-3 animate-spin" />
-                    ) : (
-                      <RefreshCw className="h-3 w-3" />
-                    )}
-                    {syncBusy.interactions ? "同步中…" : "立即同步"}
-                  </button>
-                </div>
-              </div>
+              <SyncSettingCard
+                title="关注列表"
+                description="取关、改名、注销只在同步时才会被发现"
+                enabled={followingAutoSync}
+                onEnabledChange={(checked) => void handleFollowingAutoSyncChange(checked)}
+                intervalLabels={FOLLOWING_INTERVAL_LABELS}
+                intervalMinutes={followingIntervalMinutes}
+                onIntervalChange={(minutes) => void handleFollowingIntervalChange(minutes)}
+                onManualSync={() => void runManualSync("following")}
+                syncBusy={syncBusy.following}
+              />
+              <SyncSettingCard
+                title="收藏夹"
+                description="日常增量，每 7 天一次全量来发现消失内容"
+                enabled={favAutoSync}
+                onEnabledChange={(checked) => void handleFavAutoSyncChange(checked)}
+                intervalLabels={FAV_INTERVAL_LABELS}
+                intervalMinutes={favIntervalMinutes}
+                onIntervalChange={(minutes) => void handleFavIntervalChange(minutes)}
+                onManualSync={() => void runManualSync("favorites")}
+                syncBusy={syncBusy.favorites}
+              />
+              <SyncSettingCard
+                title="点赞与投币"
+                description="B站 只保留最近 20 条，间隔太长会永久漏记"
+                enabled={interactionAutoSync}
+                onEnabledChange={(checked) => void handleInteractionAutoSyncChange(checked)}
+                intervalLabels={INTERACTION_INTERVAL_LABELS}
+                intervalMinutes={interactionIntervalMinutes}
+                onIntervalChange={(minutes) => void handleInteractionIntervalChange(minutes)}
+                onManualSync={() => void runManualSync("interactions")}
+                syncBusy={syncBusy.interactions}
+                tone="pink"
+              />
             </div>
           </div>
 
@@ -1346,24 +1137,20 @@ const Settings = (styleProps: StylePreviewProps) => {
                     </p>
                     <p className="mt-1 text-xs text-gray-500 dark:text-neutral-400">{item.desc}</p>
                   </div>
-                  <label className="relative mt-0.5 inline-flex shrink-0 cursor-pointer items-center">
-                    <input
-                      type="checkbox"
-                      className="peer sr-only"
-                      checked={item.checked}
-                      onChange={(e) => void handleNotifyChange(e, item.key, item.apply)}
-                    />
-                    <div className="h-6 w-11 rounded-full bg-gray-200 after:absolute after:left-[2px] after:top-[2px] after:h-5 after:w-5 after:rounded-full after:border after:border-gray-300 after:bg-white after:transition-all after:content-[''] peer-checked:after:translate-x-full peer-checked:after:border-white peer-checked:bg-blue-600 dark:bg-neutral-700 dark:after:border-neutral-600"></div>
-                  </label>
+                  <Switch
+                    checked={item.checked}
+                    onChange={(checked) => void handleNotifyChange(checked, item.key, item.apply)}
+                    label={item.title}
+                  />
                 </div>
               ))}
             </div>
           </div>
 
-      <div className="border-b border-gray-200 pb-2 dark:border-neutral-800">
-        <h2 className="flex items-center gap-2 text-base font-bold text-gray-800 dark:text-neutral-200">
-          <ShieldAlert className="h-5 w-5 text-pink-500" />
-          隐私与第三方
+          <div className="border-b border-gray-200 pb-2 dark:border-neutral-800">
+            <h2 className="flex items-center gap-2 text-base font-bold text-gray-800 dark:text-neutral-200">
+              <ShieldAlert className="h-5 w-5 text-pink-500" />
+              隐私与第三方
             </h2>
           </div>
 
@@ -1453,87 +1240,110 @@ const Settings = (styleProps: StylePreviewProps) => {
               </button>
             </div>
           </div>
-
         </div>
       </div>
 
-
-      {dangerAction ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-md rounded-xl border border-transparent bg-white p-6 shadow-xl dark:border-neutral-800 dark:bg-neutral-900">
-            <h3 className="text-lg font-bold text-gray-900 dark:text-neutral-100">
-              {DANGER_COPY[dangerAction].title}
-            </h3>
-            <p className="mt-3 text-sm leading-relaxed text-gray-600 dark:text-neutral-300">
-              {DANGER_COPY[dangerAction].description}
-            </p>
-            <p className="mt-4 text-xs text-gray-500 dark:text-neutral-400">
-              请输入「
-              <span className="font-semibold text-red-600 dark:text-red-300">
-                {DANGER_COPY[dangerAction].confirmWord}
-              </span>
-              」确认：
-            </p>
-            <input
-              type="text"
-              value={dangerConfirmText}
-              onChange={(event) => setDangerConfirmText(event.target.value)}
-              autoFocus
-              className="mt-2 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800 outline-none transition-colors focus:border-red-400 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
-            />
-            {isResetLoading ? (
-              <p className="mt-3 animate-pulse text-xs text-blue-600">{resetStatus}</p>
-            ) : null}
-            <div className="mt-6 flex justify-end gap-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setDangerAction(null);
-                  setDangerConfirmText("");
-                }}
-                disabled={isResetLoading}
-                className="rounded-lg px-4 py-2 text-sm text-gray-600 transition-colors hover:bg-gray-100 disabled:opacity-50 dark:text-neutral-300 dark:hover:bg-neutral-800"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={() => void executeDangerAction()}
-                disabled={
-                  isResetLoading ||
-                  dangerConfirmText.trim() !== DANGER_COPY[dangerAction].confirmWord
-                }
-                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {DANGER_COPY[dangerAction].button}
-              </button>
-            </div>
-          </div>
+      <Modal
+        open={dangerAction !== null}
+        onClose={() => {
+          setDangerAction(null);
+          setDangerConfirmText("");
+        }}
+        role="alertdialog"
+        labelledBy="settings-danger-title"
+        describedBy="settings-danger-desc"
+        closeDisabled={isResetLoading}
+        initialFocusRef={dangerInputRef}
+        hideCloseButton
+        size="md"
+        overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+      >
+        <h2
+          id="settings-danger-title"
+          className="text-lg font-bold text-gray-900 dark:text-neutral-100"
+        >
+          {dangerAction ? DANGER_COPY[dangerAction].title : ""}
+        </h2>
+        <p
+          id="settings-danger-desc"
+          className="mt-3 text-sm leading-relaxed text-gray-600 dark:text-neutral-300"
+        >
+          {dangerAction ? DANGER_COPY[dangerAction].description : ""}
+        </p>
+        <p className="mt-4 text-xs text-gray-500 dark:text-neutral-400">
+          请输入「
+          <span className="font-semibold text-red-600 dark:text-red-300">
+            {dangerAction ? DANGER_COPY[dangerAction].confirmWord : ""}
+          </span>
+          」确认：
+        </p>
+        <input
+          ref={dangerInputRef}
+          type="text"
+          value={dangerConfirmText}
+          onChange={(event) => setDangerConfirmText(event.target.value)}
+          className="mt-2 w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800 outline-none transition-colors focus:border-red-400 dark:border-neutral-700 dark:bg-neutral-950 dark:text-neutral-100"
+        />
+        {isResetLoading ? (
+          <p className="mt-3 animate-pulse text-xs text-blue-600">{resetStatus}</p>
+        ) : null}
+        <div className="mt-6 flex justify-end gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setDangerAction(null);
+              setDangerConfirmText("");
+            }}
+            disabled={isResetLoading}
+            className="rounded-lg px-4 py-2 text-sm text-gray-600 transition-colors hover:bg-gray-100 disabled:opacity-50 dark:text-neutral-300 dark:hover:bg-neutral-800"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            onClick={() => void executeDangerAction()}
+            disabled={
+              isResetLoading ||
+              !dangerAction ||
+              dangerConfirmText.trim() !== DANGER_COPY[dangerAction].confirmWord
+            }
+            className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {dangerAction ? DANGER_COPY[dangerAction].button : ""}
+          </button>
         </div>
-      ) : null}
+      </Modal>
 
-      {showResetResultDialog ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
-          <div className="mx-4 w-full max-w-sm rounded-xl border border-transparent bg-white p-6 text-center shadow-xl dark:border-neutral-800 dark:bg-neutral-900">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-blue-100 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400">
-              <Check size={24} />
-            </div>
-            <p className="mb-6 text-base font-medium text-gray-800 dark:text-neutral-100">
-              {resetResult}
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setShowResetResultDialog(false);
-                if (resetSucceeded) window.location.reload();
-              }}
-              className="w-full rounded-lg bg-blue-600 px-4 py-2.5 font-medium text-white transition-colors hover:bg-blue-700"
-            >
-              {resetSucceeded ? "确定并重新加载" : "确定"}
-            </button>
-          </div>
+      <Modal
+        open={showResetResultDialog}
+        onClose={() => {
+          setShowResetResultDialog(false);
+          if (resetSucceeded) window.location.reload();
+        }}
+        ariaLabel={resetResult}
+        closeLabel="关闭重置结果"
+        hideCloseButton
+        size="sm"
+        panelClassName="relative w-full rounded-2xl border border-transparent bg-white p-6 text-center shadow-xl dark:border-neutral-800 dark:bg-neutral-900"
+        overlayClassName="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+      >
+        <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-blue-100 text-blue-600 dark:bg-blue-500/10 dark:text-blue-400">
+          <Check size={24} />
         </div>
-      ) : null}
+        <p className="mb-6 text-base font-medium text-gray-800 dark:text-neutral-100">
+          {resetResult}
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setShowResetResultDialog(false);
+            if (resetSucceeded) window.location.reload();
+          }}
+          className="w-full rounded-lg bg-blue-600 px-4 py-2.5 font-medium text-white transition-colors hover:bg-blue-700"
+        >
+          {resetSucceeded ? "确定并重新加载" : "确定"}
+        </button>
+      </Modal>
 
       <StorageBreakdownModal
         open={breakdownOpen}

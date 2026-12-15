@@ -9,7 +9,6 @@ interface HistoryItemProps {
   item: HistoryListItem;
   displayMode: HistoryDisplayMode;
   grouped?: boolean;
-  preview?: boolean;
   onDelete?: () => void | Promise<void>;
 }
 
@@ -28,15 +27,15 @@ const historyTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
   hourCycle: "h23",
 });
 
-const HistoryCover = ({ cover, preview }: { cover: string; preview: boolean }) => {
+const HistoryCover = ({ cover }: { cover: string }) => {
   const [source, setSource] = useState(cover ? `${cover}@760w_428h_1c.avif` : "");
   if (!source) {
-    return preview ? (
+    return (
       <span className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-50 text-slate-600 dark:bg-neutral-800 dark:text-neutral-300">
         <ImageOff className="h-7 w-7 opacity-70" aria-hidden="true" />
         <span className="text-xs font-medium">封面暂不可用</span>
       </span>
-    ) : null;
+    );
   }
 
   return (
@@ -55,7 +54,6 @@ export const HistoryItem: React.FC<HistoryItemProps> = ({
   item,
   displayMode,
   grouped = false,
-  preview = false,
   onDelete,
 }) => {
   const [isFav, setIsFav] = useState(item.is_fav === true);
@@ -130,7 +128,7 @@ export const HistoryItem: React.FC<HistoryItemProps> = ({
         className="relative block aspect-video overflow-hidden bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-pink-500 dark:bg-neutral-800"
         aria-label={`打开：${item.title || "未命名内容"}`}
       >
-        <HistoryCover key={item.cover} cover={item.cover} preview={preview} />
+        <HistoryCover key={item.cover} cover={item.cover} />
 
         {item.progress !== -1 && (item.progress ?? 0) > 0 && (item.duration ?? 0) > 0 && (
           <div className="absolute inset-x-0 bottom-0 h-1 bg-black/35">

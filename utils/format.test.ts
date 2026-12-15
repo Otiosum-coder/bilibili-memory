@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDateTime, formatDuration } from "./format";
+import { formatDate, formatDateTime, formatDateTimeMinutes, formatDuration } from "./format";
 
 describe("formatDuration", () => {
   it("不足一小时用 mm:ss", () => {
@@ -41,5 +41,29 @@ describe("formatDateTime", () => {
     expect(formatDateTime(undefined)).toBe("—");
     expect(formatDateTime(0)).toBe("—");
     expect(formatDateTime(Number.NaN)).toBe("—");
+  });
+
+  it("可隐藏秒或自定义回退文本", () => {
+    const timestamp = new Date(2026, 5, 7, 9, 0, 5).getTime();
+    expect(formatDateTime(timestamp, { seconds: false })).toBe("2026/6/7 09:00");
+    expect(formatDateTime(timestamp, { fallback: "" })).toBe("2026/6/7 09:00:05");
+    expect(formatDateTime(undefined, { fallback: "" })).toBe("");
+    expect(formatDateTimeMinutes(timestamp)).toBe("2026/6/7 09:00");
+    expect(formatDateTimeMinutes(undefined)).toBe("");
+  });
+});
+
+describe("formatDate", () => {
+  it("输出 YYYY/M/D 日期", () => {
+    expect(formatDate(new Date(2026, 0, 1, 23, 59).getTime())).toBe("2026/1/1");
+    expect(formatDate(new Date(2026, 11, 31).getTime())).toBe("2026/12/31");
+  });
+
+  it("缺失或非法值回退", () => {
+    expect(formatDate(undefined)).toBe("");
+    expect(formatDate(0)).toBe("");
+    expect(formatDate(Number.NaN)).toBe("");
+    expect(formatDate(undefined, "—")).toBe("—");
+    expect(formatDate(Number.NaN, "—")).toBe("—");
   });
 });

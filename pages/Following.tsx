@@ -1,9 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import toast from "react-hot-toast";
-import { BadgeCheck, ChevronDown, RefreshCw, Search, Users, Wand2, X } from "lucide-react";
+import { BadgeCheck, RefreshCw, Users, Wand2 } from "lucide-react";
 import { Pagination } from "../components/Pagination";
+import { FilterListItem } from "../components/FilterListItem";
+import { SortMenu } from "../components/SortMenu";
+import {
+  SEARCH_INPUT_FIELD_CLASS,
+  SEARCH_INPUT_PILL_CLASS,
+  SearchInput,
+} from "../components/SearchInput";
 import { NameHistoryPopover } from "../components/NameHistoryPopover";
 import { isPlaceholderImage } from "../utils/imageUrl";
+import { formatDate, formatDateTime } from "../utils/format";
 import {
   DEFAULT_THIRD_PARTY_NAME_LOOKUP_ENABLED,
   FOLLOWING_LAST_SYNC,
@@ -60,19 +68,6 @@ const SORTS: Array<{ value: FollowingSort; label: string }> = [
   { value: "uid_asc", label: "UID 小→大" },
 ];
 
-/** 关注时间精确到秒，与 B 站官方关注页一致 */
-const formatDateTime = (timestamp?: number): string => {
-  if (!timestamp) return "";
-  const date = new Date(timestamp);
-  const pad = (value: number) => `${value}`.padStart(2, "0");
-  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()} ${pad(
-    date.getHours(),
-  )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-};
-
-const formatDate = (timestamp?: number): string =>
-  timestamp ? new Date(timestamp).toLocaleDateString() : "";
-
 const statusBadgeClass = (status: FollowingItem["status"]): string => {
   if (status === "gone") {
     return "bg-gray-100 text-gray-500 dark:bg-neutral-800 dark:text-neutral-400";
@@ -100,7 +95,9 @@ const FollowingAvatar = ({ item, size = 64 }: { item: FollowingItem; size?: numb
   const currentFace = item.face && !isPlaceholderImage(item.face) ? item.face : "";
   // 已注销后 face 会被 B 站替换成 noface；这时必须用注销前保存的地址。
   const source =
-    item.status === "following" ? currentFace || item.avatarSourceUrl || "" : item.avatarSourceUrl || currentFace;
+    item.status === "following"
+      ? currentFace || item.avatarSourceUrl || ""
+      : item.avatarSourceUrl || currentFace;
   const src = !failed && source ? source.replace(/^http:/, "https:") : "/noface.jpg";
 
   return (
@@ -228,9 +225,7 @@ const FollowingCard = ({
               数量型文案保证行高恒定，具体名字在点击后的浮层里。 */}
           <NameHistoryPopover
             item={item}
-            selectedFormerNameIndex={
-              displayInfo.inferred ? displayInfo.candidateIndex : undefined
-            }
+            selectedFormerNameIndex={displayInfo.inferred ? displayInfo.candidateIndex : undefined}
             onSelectFormerName={
               item.status === "gone" ? (index) => onSelectFormerName(item, index) : undefined
             }
@@ -285,8 +280,8 @@ const FollowingCard = ({
 
         <p className="mt-1.5 text-xs text-gray-400 dark:text-neutral-500">
           {changedAt
-            ? `${formatDateTime(changedAt)} ${item.status === "gone" ? "检测到注销" : "检测到取关"}`
-            : `你关注 Ta 的时间: ${formatDateTime(followTimeOf(item))}`}
+            ? `${formatDateTime(changedAt, { fallback: "" })} ${item.status === "gone" ? "检测到注销" : "检测到取关"}`
+            : `你关注 Ta 的时间: ${formatDateTime(followTimeOf(item), { fallback: "" })}`}
         </p>
       </div>
     </article>
@@ -299,7 +294,6 @@ export const Following = () => {
   const [keyword, setKeyword] = useState("");
   const [filter, setFilter] = useState<FollowingFilter>("all");
   const [sort, setSort] = useState<FollowingSort>("followed_desc");
-  const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [syncing, setSyncing] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
@@ -685,23 +679,20 @@ export const Following = () => {
    * 只有「已注销」账号会传这个回调（名字不会再变）；选择写进 `formerNameDisplayIndex`，
    * 不影响存档数据本身，同步时也会保留。
    */
-  const handleSelectFormerName = useCallback(
-    async (item: FollowingItem, index: number) => {
-      const info = resolveDisplayNameInfo(item);
-      if (!info.inferred || index < 0 || index >= info.candidateCount) return;
-      try {
-        await patchFollowingItems([item.mid], { formerNameDisplayIndex: index });
-        setItems((previous) =>
-          previous.map((current) =>
-            current.mid === item.mid ? { ...current, formerNameDisplayIndex: index } : current,
-          ),
-        );
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : "切换显示名字失败");
-      }
-    },
-    [],
-  );
+  const handleSelectFormerName = useCallback(async (item: FollowingItem, index: number) => {
+    const info = resolveDisplayNameInfo(item);
+    if (!info.inferred || index < 0 || index >= info.candidateCount) return;
+    try {
+      await patchFollowingItems([item.mid], { formerNameDisplayIndex: index });
+      setItems((previous) =>
+        previous.map((current) =>
+          current.mid === item.mid ? { ...current, formerNameDisplayIndex: index } : current,
+        ),
+      );
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "切换显示名字失败");
+    }
+  }, []);
 
   const syncHealth = (() => {
     if (!progress) return "尚未同步过";
@@ -721,9 +712,7 @@ export const Following = () => {
   const serviceRetryMinutes = serviceStatus
     ? Math.max(
         1,
-        Math.ceil(
-          (THIRD_PARTY_SERVICE_DOWN_TTL_MS - (Date.now() - serviceStatus.at)) / 60_000,
-        ),
+        Math.ceil((THIRD_PARTY_SERVICE_DOWN_TTL_MS - (Date.now() - serviceStatus.at)) / 60_000),
       )
     : null;
   const lookupRemainingMinutes = lookupProgress
@@ -735,7 +724,6 @@ export const Following = () => {
       )
     : null;
 
-  const sortLabel = SORTS.find((option) => option.value === sort)?.label ?? "";
   const activeFilterLabel =
     filterOptions.find((option) => option.value === filter)?.label ?? "全部关注";
 
@@ -762,30 +750,26 @@ export const Following = () => {
 
         <nav className="flex-1 overflow-y-auto p-2">
           {filterOptions.map((option) => (
-            <button
+            <FilterListItem
               key={option.value}
-              type="button"
+              active={filter === option.value}
               onClick={() => {
                 setFilter(option.value);
                 setCurrentPage(1);
               }}
-              className={`mb-1 w-full rounded-lg p-3 text-left transition-colors ${
-                filter === option.value
-                  ? "bg-pink-50 text-pink-600 dark:bg-pink-500/10 dark:text-pink-400"
-                  : "hover:bg-gray-100 dark:hover:bg-neutral-800"
-              }`}
-            >
-              <div className="truncate font-medium">{option.label}</div>
-              <div className="mt-1 text-xs text-gray-400 dark:text-neutral-500">
-                {option.count} 位 UP 主
-              </div>
-            </button>
+              label={option.label}
+              count={option.count}
+              countSuffix="位 UP 主"
+              layout="stacked"
+            />
           ))}
         </nav>
 
         <div className="border-t border-gray-200 p-3 text-xs leading-relaxed text-gray-400 dark:border-neutral-800 dark:text-neutral-500">
           <p>{lastSyncAt ? `上次同步 ${formatDate(lastSyncAt)}` : "尚未同步过"}</p>
-          {syncHealth ? <p className="mt-1 text-amber-500 dark:text-amber-400">{syncHealth}</p> : null}
+          {syncHealth ? (
+            <p className="mt-1 text-amber-500 dark:text-amber-400">{syncHealth}</p>
+          ) : null}
         </div>
       </aside>
 
@@ -806,73 +790,32 @@ export const Following = () => {
             <div className="flex flex-wrap items-center gap-3">
               {/* w-64 放不下占位文案「搜索昵称、UID、签名或曾用名…」，会被截断成「…签名或曾用」。
                   加宽到 w-80（320px）后完整显示，同时用 max-w-full 防止窄窗口溢出。 */}
-              <div className="relative flex w-80 max-w-full items-center rounded-full border border-gray-200 bg-gray-50 transition-all focus-within:border-pink-400 focus-within:bg-white dark:border-neutral-700 dark:bg-neutral-800 dark:focus-within:bg-neutral-800">
-                <Search className="ml-3.5 h-4 w-4 shrink-0 text-gray-400 dark:text-neutral-500" />
-                <input
-                  type="text"
-                  value={keyword}
-                  onChange={(event) => {
-                    setKeyword(event.target.value);
-                    setCurrentPage(1);
-                  }}
-                  placeholder="搜索昵称、UID、签名或曾用名…"
-                  className="min-w-0 flex-1 bg-transparent py-1.5 pl-2.5 pr-8 text-sm text-gray-700 placeholder-gray-400 focus:outline-none dark:text-neutral-100 dark:placeholder-neutral-500"
-                />
-                {keyword ? (
-                  <button
-                    type="button"
-                    aria-label="清空搜索"
-                    onClick={() => {
-                      setKeyword("");
-                      setCurrentPage(1);
-                    }}
-                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 hover:text-gray-600 dark:text-neutral-500 dark:hover:text-neutral-300"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                ) : null}
-              </div>
+              <SearchInput
+                className={`${SEARCH_INPUT_PILL_CLASS} w-80`}
+                inputClassName={SEARCH_INPUT_FIELD_CLASS}
+                value={keyword}
+                onChange={(value) => {
+                  setKeyword(value);
+                  setCurrentPage(1);
+                }}
+                onClear={() => {
+                  setKeyword("");
+                  setCurrentPage(1);
+                }}
+                placeholder="搜索昵称、UID、签名或曾用名…"
+                ariaLabel="搜索关注列表"
+              />
 
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setSortMenuOpen((open) => !open)}
-                  className="flex items-center gap-1 rounded-full border border-gray-200 bg-gray-50 px-3.5 py-1.5 text-sm text-gray-600 transition-colors hover:text-pink-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
-                >
-                  {sortLabel}
-                  <ChevronDown className="h-3 w-3" />
-                </button>
-                {sortMenuOpen ? (
-                  <>
-                    <button
-                      type="button"
-                      aria-label="关闭排序菜单"
-                      className="fixed inset-0 z-10 cursor-default"
-                      onClick={() => setSortMenuOpen(false)}
-                    />
-                    <div className="absolute right-0 top-full z-20 mt-2 w-40 overflow-hidden rounded-lg border border-gray-100 bg-white py-1 shadow-lg dark:border-neutral-800 dark:bg-neutral-900">
-                      {SORTS.map((option) => (
-                        <button
-                          key={option.value}
-                          type="button"
-                          onClick={() => {
-                            setSort(option.value);
-                            setSortMenuOpen(false);
-                            setCurrentPage(1);
-                          }}
-                          className={`w-full px-4 py-2 text-left text-sm transition-colors ${
-                            sort === option.value
-                              ? "bg-pink-50 font-medium text-pink-600 dark:bg-pink-500/10 dark:text-pink-400"
-                              : "text-gray-600 hover:bg-gray-50 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                          }`}
-                        >
-                          {option.label}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                ) : null}
-              </div>
+              <SortMenu
+                value={sort}
+                options={SORTS.map((option) => ({ value: option.value, label: option.label }))}
+                onChange={(value) => {
+                  setSort(value);
+                  setCurrentPage(1);
+                }}
+                ariaLabel="排序关注列表"
+                menuWidthClass="w-40"
+              />
 
               {/* 第三方曾用名查询（aicu.cc）暂时下线：网站不可用期间先注释掉入口，
               以后可用时把这段的注释去掉、并恢复下方进度/提示区块即可。
@@ -1054,7 +997,9 @@ export const Following = () => {
                     lookupEnabled={lookupEnabled}
                     lookupBusy={lookupBusyMid === item.mid}
                     onLookupFormerName={(target) => void handleLookupFormerName(target)}
-                    onSelectFormerName={(target, index) => void handleSelectFormerName(target, index)}
+                    onSelectFormerName={(target, index) =>
+                      void handleSelectFormerName(target, index)
+                    }
                   />
                 ))}
               </div>

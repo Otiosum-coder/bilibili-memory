@@ -37,6 +37,10 @@ html.dark body {
   appearance: none;
 }
 
+.content-search-input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
 @media (max-width: 767px) {
   .history-grid {
     grid-template-columns: minmax(0, 1fr) !important;
@@ -387,22 +391,22 @@ body {
 /* 各页主卡片自动玻璃化：限定 .ui-glass-scope 内的 div/section 白底圆角边框卡片。
    .ui-filter-bar（筛选/工具条卡片）刻意排除：它内部含搜索类型、排序等下拉，
    一旦被 backdrop-filter 变成独立层叠上下文，DOM 靠后的内容卡片就会压住下拉。 */
-.ui-glass-scope div.rounded-xl.border.bg-white:not(.ui-filter-bar),
-.ui-glass-scope section.rounded-xl.border.bg-white:not(.ui-filter-bar),
-.ui-glass-scope div.rounded-2xl.border.bg-white:not(.ui-filter-bar),
-.ui-glass-scope section.rounded-2xl.border.bg-white:not(.ui-filter-bar),
-.ui-glass-scope div.rounded-lg.border.bg-white:not(.ui-filter-bar) {
+.ui-glass-scope div.rounded-xl.border.bg-white:not(.ui-filter-bar):not(.content-search-menu),
+.ui-glass-scope section.rounded-xl.border.bg-white:not(.ui-filter-bar):not(.content-search-menu),
+.ui-glass-scope div.rounded-2xl.border.bg-white:not(.ui-filter-bar):not(.content-search-menu),
+.ui-glass-scope section.rounded-2xl.border.bg-white:not(.ui-filter-bar):not(.content-search-menu),
+.ui-glass-scope div.rounded-lg.border.bg-white:not(.ui-filter-bar):not(.content-search-menu) {
   background: var(--glass-sheen), var(--glass-tint);
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   border: var(--glass-line);
   box-shadow: var(--glass-shadow), var(--glass-inset);
 }
-.dark .ui-glass-scope div.rounded-xl.border.bg-white:not(.ui-filter-bar),
-.dark .ui-glass-scope section.rounded-xl.border.bg-white:not(.ui-filter-bar),
-.dark .ui-glass-scope div.rounded-2xl.border.bg-white:not(.ui-filter-bar),
-.dark .ui-glass-scope section.rounded-2xl.border.bg-white:not(.ui-filter-bar),
-.dark .ui-glass-scope div.rounded-lg.border.bg-white:not(.ui-filter-bar) {
+.dark .ui-glass-scope div.rounded-xl.border.bg-white:not(.ui-filter-bar):not(.content-search-menu),
+.dark .ui-glass-scope section.rounded-xl.border.bg-white:not(.ui-filter-bar):not(.content-search-menu),
+.dark .ui-glass-scope div.rounded-2xl.border.bg-white:not(.ui-filter-bar):not(.content-search-menu),
+.dark .ui-glass-scope section.rounded-2xl.border.bg-white:not(.ui-filter-bar):not(.content-search-menu),
+.dark .ui-glass-scope div.rounded-lg.border.bg-white:not(.ui-filter-bar):not(.content-search-menu) {
   background: linear-gradient(135deg, rgba(255, 255, 255, 0.1), rgba(255, 255, 255, 0.04));
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.1);
@@ -417,11 +421,11 @@ body {
   backdrop-filter: none;
 }
 @media (prefers-reduced-transparency: reduce) {
-  .ui-glass-scope div.rounded-xl.border.bg-white,
-  .ui-glass-scope section.rounded-xl.border.bg-white,
-  .ui-glass-scope div.rounded-2xl.border.bg-white,
-  .ui-glass-scope section.rounded-2xl.border.bg-white,
-  .ui-glass-scope div.rounded-lg.border.bg-white {
+  .ui-glass-scope div.rounded-xl.border.bg-white:not(.content-search-menu),
+  .ui-glass-scope section.rounded-xl.border.bg-white:not(.content-search-menu),
+  .ui-glass-scope div.rounded-2xl.border.bg-white:not(.content-search-menu),
+  .ui-glass-scope section.rounded-2xl.border.bg-white:not(.content-search-menu),
+  .ui-glass-scope div.rounded-lg.border.bg-white:not(.content-search-menu) {
     -webkit-backdrop-filter: none !important;
     backdrop-filter: none !important;
     background: rgba(255, 255, 255, 0.94) !important;
@@ -484,54 +488,54 @@ body {
   }
 }
 
-.dashboard-preview {
-  --preview-accent: #b42d64;
-  --preview-accent-soft: #fff0f6;
+.dashboard-overview {
+  --ui-accent: #b42d64;
+  --ui-accent-soft: #fff0f6;
   --peak-bar: linear-gradient(180deg, #f472b6, #db2777);
   --hour-bar: #eadde6;
 }
 
-.dark .dashboard-preview {
-  --preview-accent: #ff9bc5;
-  --preview-accent-soft: rgb(244 114 182 / 14%);
+.dark .dashboard-overview {
+  --ui-accent: #ff9bc5;
+  --ui-accent-soft: rgb(244 114 182 / 14%);
   --peak-bar: linear-gradient(180deg, #f9a8d4, #ec4899);
   --hour-bar: #453847;
 }
 
-.dashboard-preview .ui-panel-heading h2 {
+.dashboard-overview .ui-panel-heading h2 {
   display: flex;
   align-items: center;
   gap: 10px;
 }
 
-.dashboard-preview .ui-panel-heading h2::before {
+.dashboard-overview .ui-panel-heading h2::before {
   width: 4px;
   height: 18px;
   flex: none;
   border-radius: 999px;
-  background: var(--preview-accent, #b42d64);
+  background: var(--ui-accent, #b42d64);
   content: "";
 }
 
-.preview-counts {
+.formatted-counts {
   color: #626877;
 }
 
-.preview-counts > span {
+.formatted-counts > span {
   color: #1f2937;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
 
-.dark .preview-counts {
+.dark .formatted-counts {
   color: #bbb7c3;
 }
 
-.dark .preview-counts > span {
+.dark .formatted-counts > span {
   color: #faf7fc;
 }
 
-.preview-hours {
+.dashboard-hours {
   min-width: 0;
   margin-top: 20px;
   padding: 16px;
@@ -540,26 +544,26 @@ body {
   background: linear-gradient(145deg, rgb(251 231 241 / 48%), rgb(255 255 255 / 56%));
 }
 
-.preview-hours .hour-peak {
+.dashboard-hours .hour-peak {
   padding: 6px 10px;
   border: 1px solid rgb(185 45 100 / 14%);
   border-radius: 999px;
-  background: var(--preview-accent-soft, #fff0f6);
+  background: var(--ui-accent-soft, #fff0f6);
 }
 
-.dark .preview-hours {
+.dark .dashboard-hours {
   border-color: rgb(255 255 255 / 8%);
   background: linear-gradient(145deg, rgb(244 114 182 / 8%), rgb(255 255 255 / 3%));
 }
 
 @media (max-width: 639px) {
-  .preview-hours > div:first-child {
+  .dashboard-hours > div:first-child {
     align-items: flex-start;
     flex-direction: column;
   }
 }
 
-[data-style-preview] {
+[data-ui-enhanced] {
   --menu-base: 255 252 255;
   --menu-alpha: 94%;
   --menu-line: rgb(185 152 173 / 34%);
@@ -567,19 +571,19 @@ body {
   --menu-blur: blur(20px) saturate(125%);
 }
 
-.dark [data-style-preview] {
+.dark [data-ui-enhanced] {
   --menu-base: 28 24 34;
   --menu-alpha: 95%;
   --menu-line: rgb(255 255 255 / 16%);
   --menu-shadow: 0 16px 38px rgb(0 0 0 / 38%);
 }
 
-[data-style-preview] [data-tour="history-toolbar"] {
+[data-ui-enhanced] [data-tour="history-toolbar"] {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 
-[data-style-preview] .ui-glass-scope div.absolute.border.bg-white:is(
+[data-ui-enhanced] .ui-glass-scope div.absolute.border.bg-white:not(.content-search-menu):is(
   [role="menu"],
   [role="listbox"],
   [role="dialog"],
@@ -592,9 +596,46 @@ body {
   backdrop-filter: var(--menu-blur) !important;
 }
 
+.ui-glass-scope .content-search-menu {
+  border-color: rgb(185 152 173 / 34%);
+  background: rgb(255 252 255 / 94%);
+  box-shadow: 0 12px 28px rgb(50 28 43 / 16%);
+  -webkit-backdrop-filter: blur(20px) saturate(125%);
+  backdrop-filter: blur(20px) saturate(125%);
+}
+
+.dark .ui-glass-scope .content-search-menu {
+  border-color: rgb(255 255 255 / 16%);
+  background: rgb(28 24 34 / 95%);
+  box-shadow: 0 16px 38px rgb(0 0 0 / 38%);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .ui-glass-scope .content-search-menu {
+    background: rgb(255 255 255 / 96%);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .dark .ui-glass-scope .content-search-menu {
+    background: rgb(24 22 32 / 96%);
+  }
+}
+
+@media (forced-colors: active) {
+  .ui-glass-scope .content-search-menu,
+  .dark .ui-glass-scope .content-search-menu {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
-  [data-style-preview],
-  .dark [data-style-preview] {
+  [data-ui-enhanced],
+  .dark [data-ui-enhanced] {
     --menu-alpha: 100%;
     --menu-blur: none;
     --menu-line: currentColor;

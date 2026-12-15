@@ -3,31 +3,25 @@ import toast from "react-hot-toast";
 import {
   CheckSquare,
   ChevronDown,
-  EyeOff,
   Heart,
   RefreshCw,
-  Search,
   Sparkles,
   Square,
   ThumbsUp,
-  X,
 } from "lucide-react";
 import { Pagination } from "../components/Pagination";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { FilterListItem } from "../components/FilterListItem";
+import { SortMenu } from "../components/SortMenu";
 import {
-  formatPreviewCount,
-  RailPreviewSwitch,
-  type StylePreviewProps,
-} from "../components/StylePreviewSwitch";
+  SEARCH_INPUT_FIELD_CLASS,
+  SEARCH_INPUT_PILL_CLASS,
+  SearchInput,
+} from "../components/SearchInput";
+import { formatCount, formatDate, formatDateTimeMinutes } from "../utils/format";
 import { createAssetObjectUrl } from "../utils/assetArchive";
 import { INTERACTIONS_LAST_SYNC, INTERACTIONS_SYNC_PROGRESS } from "../utils/constants";
-import {
-  deleteInteractionItems,
-  getAllIgnoredInteractions,
-  getAllInteractions,
-  getIgnoredInteractionIds,
-  ignoreInteractionItems,
-  unignoreInteractionItems,
-} from "../utils/db";
+import { deleteInteractionItems, getAllInteractions } from "../utils/db";
 import { PLACEHOLDER_COVER_PATH } from "../utils/imageUrl";
 import {
   INTERACTION_FILTER_OPTIONS,
@@ -48,12 +42,7 @@ import {
   type InteractionSort,
 } from "../utils/interactionQuery";
 import { getStorageValue } from "../utils/storage";
-import type {
-  IgnoredInteraction,
-  InteractionItem,
-  InteractionState,
-  InteractionType,
-} from "../utils/types";
+import type { InteractionItem, InteractionState, InteractionType } from "../utils/types";
 import type { InteractionSyncProgress } from "../utils/interactionSync";
 
 const PAGE_SIZE = 24;
@@ -103,18 +92,6 @@ const STATE_BADGE_CLASS: Partial<Record<InteractionState, string>> = {
   content_deleted: "bg-gray-500/90",
   content_hidden: "bg-amber-500/90",
 };
-
-const formatDateTime = (timestamp?: number): string => {
-  if (!timestamp) return "";
-  const date = new Date(timestamp);
-  const pad = (value: number) => `${value}`.padStart(2, "0");
-  return `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()} ${pad(
-    date.getHours(),
-  )}:${pad(date.getMinutes())}`;
-};
-
-const formatDate = (timestamp?: number): string =>
-  timestamp ? new Date(timestamp).toLocaleDateString() : "";
 
 /**
  * 封面：优先用本地归档的字节，其次回退 B 站原地址，最后回退占位图。
@@ -173,11 +150,7 @@ const InteractionCover = ({ item }: { item: InteractionItem }) => {
         className={`absolute left-2 top-2 inline-flex items-center justify-center drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)] ${TYPE_ICON_CLASS[item.type]}`}
         title={INTERACTION_TYPE_LABEL[item.type]}
       >
-        {item.type === "like" ? (
-          <ThumbsUp className="h-[18px] w-[18px]" />
-        ) : (
-          <CoinIcon />
-        )}
+        {item.type === "like" ? <ThumbsUp className="h-[18px] w-[18px]" /> : <CoinIcon />}
       </span>
 
       {/* 状态角标只在本条记录出问题时出现 */}
@@ -223,14 +196,12 @@ const InteractionCardView = ({
   managing,
   selected,
   onToggleSelect,
-  onIgnore,
 }: {
   item: InteractionItem;
   now: number;
   managing: boolean;
   selected: boolean;
   onToggleSelect: () => void;
-  onIgnore: () => void;
 }) => {
   const detail = buildInteractionDetail(item, now);
   const gone = item.state !== "listed";
@@ -282,21 +253,6 @@ const InteractionCardView = ({
             <Square className="h-4 w-4" />
           )}
           选中
-        </button>
-      ) : null}
-
-      {/* 只为「已取消的点赞」提供忽略：投币是自己主动的行为，误触概率低；
-          忽略后记录仍在库里，只是不再出现在列表。平时隐藏，鼠标悬停卡片时才淡入 */}
-      {!managing && item.type === "like" && item.state === "ended" ? (
-        <button
-          type="button"
-          onClick={onIgnore}
-          title="忽略这条：记录保留在库里，但不再出现在列表中"
-          aria-label="忽略这条互动记录"
-          className="absolute right-2 top-2 z-10 flex items-center gap-1 rounded-md bg-white/95 px-1.5 py-1 text-xs font-medium text-gray-600 opacity-0 shadow-sm backdrop-blur-sm transition hover:text-pink-600 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 dark:bg-neutral-900/95 dark:text-neutral-300 dark:hover:text-pink-400"
-        >
-          <EyeOff className="h-3.5 w-3.5" />
-          忽略
         </button>
       ) : null}
 
@@ -357,8 +313,7 @@ const InteractionCardView = ({
   );
 };
 
-const Interactions = (styleProps: StylePreviewProps) => {
-  const { preview, formatNumbers } = styleProps;
+const Interactions = () => {
   const [items, setItems] = useState<InteractionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -368,7 +323,6 @@ const Interactions = (styleProps: StylePreviewProps) => {
   // 排序偏好刻意不持久化：这页的默认视角就是"最相关的那批排前面"，
   // 每次进来都从日期新→旧开始，避免上一次的时长排序把新记录压到看不见的地方。
   const [sort, setSort] = useState<InteractionSort>("date_desc");
-  const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
   const [progress, setProgress] = useState<InteractionSyncProgress | null>(null);
@@ -377,27 +331,18 @@ const Interactions = (styleProps: StylePreviewProps) => {
   const [selected, setSelected] = useState<string[]>([]);
   const [deletePending, setDeletePending] = useState<InteractionItem[] | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
-  /** 被忽略的记录：只在库里留档，列表默认不展示 */
-  const [ignoredIds, setIgnoredIds] = useState<Set<string>>(new Set());
-  const [ignoredRecords, setIgnoredRecords] = useState<IgnoredInteraction[]>([]);
-  /** 「忽略名单」弹窗 */
-  const [manageIgnoredOpen, setManageIgnoredOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [list, syncAt, storedProgress, ignoredIdSet, ignoredList] = await Promise.all([
+      const [list, syncAt, storedProgress] = await Promise.all([
         getAllInteractions(),
         getStorageValue<number | null>(INTERACTIONS_LAST_SYNC, null),
         getStorageValue<InteractionSyncProgress | null>(INTERACTIONS_SYNC_PROGRESS, null),
-        getIgnoredInteractionIds(),
-        getAllIgnoredInteractions(),
       ]);
       setItems(list);
       setLastSyncAt(syncAt);
       setProgress(storedProgress);
-      setIgnoredIds(ignoredIdSet);
-      setIgnoredRecords(ignoredList);
     } catch (error) {
       console.error("读取互动记录失败:", error);
       toast.error("读取互动记录失败");
@@ -410,11 +355,7 @@ const Interactions = (styleProps: StylePreviewProps) => {
     void load();
   }, [load]);
 
-  /** 忽略过的记录不参与统计、筛选和列表展示 */
-  const visibleItems = useMemo(
-    () => items.filter((entry) => !ignoredIds.has(entry.id)),
-    [items, ignoredIds],
-  );
+  const visibleItems = items;
 
   const stats = useMemo(() => buildInteractionStats(visibleItems), [visibleItems]);
 
@@ -494,72 +435,6 @@ const Interactions = (styleProps: StylePreviewProps) => {
     }
   };
 
-  /**
-   * 忽略一条或多条：写进忽略名单后从列表移除，但记录本身仍留在库里。
-   * 这里刻意不做「删除」——误触的记录以后可能反而有用，只是不想再看到。
-   */
-  const handleIgnore = async (targets: InteractionItem[]) => {
-    if (targets.length === 0) return;
-    try {
-      await ignoreInteractionItems(targets);
-      const ids = new Set(targets.map((entry) => entry.id));
-      setIgnoredIds((current) => new Set([...current, ...ids]));
-      setIgnoredRecords((current) => {
-        const known = new Set(current.map((entry) => entry.id));
-        return [
-          ...current,
-          ...targets
-            .filter((entry) => !known.has(entry.id))
-            .map((entry) => ({
-              id: entry.id,
-              type: entry.type,
-              bvid: entry.bvid,
-              title: entry.title,
-              authorName: entry.authorName,
-              state: entry.state,
-              ignoredAt: Date.now(),
-            })),
-        ];
-      });
-      setSelected((current) => current.filter((id) => !ids.has(id)));
-      setCurrentPage(1);
-      toast.success(`已忽略 ${targets.length} 条，可在「忽略名单」中恢复`);
-    } catch (error) {
-      console.error("忽略互动记录失败:", error);
-      toast.error("忽略失败");
-    }
-  };
-
-  const handleUnignore = async (ids: string[]) => {
-    if (ids.length === 0) return;
-    try {
-      await unignoreInteractionItems(ids);
-      const removed = new Set(ids);
-      setIgnoredIds((current) => new Set([...current].filter((id) => !removed.has(id))));
-      setIgnoredRecords((current) => current.filter((entry) => !removed.has(entry.id)));
-      setCurrentPage(1);
-      toast.success(`已恢复 ${ids.length} 条`);
-    } catch (error) {
-      console.error("恢复互动记录失败:", error);
-      toast.error("恢复失败");
-    }
-  };
-
-  /**
-   * 一键忽略所有「已取消的点赞」。
-   * 只处理点赞：投币是主动行为、误触概率低，忽略按钮也只给点赞。
-   */
-  const handleIgnoreAllEnded = () => {
-    const targets = visibleItems.filter(
-      (entry) => entry.type === "like" && entry.state === "ended",
-    );
-    if (targets.length === 0) {
-      toast("没有已取消的点赞");
-      return;
-    }
-    void handleIgnore(targets);
-  };
-
   const handleSync = useCallback(async () => {
     setSyncing(true);
     try {
@@ -589,7 +464,6 @@ const Interactions = (styleProps: StylePreviewProps) => {
 
   const activeFilterLabel =
     INTERACTION_FILTER_OPTIONS.find((option) => option.value === state)?.label ?? "全部记录";
-  const sortLabel = SORTS.find((option) => option.value === sort)?.label ?? "";
 
   return (
     <div className="ui-glass-scope flex h-screen">
@@ -612,7 +486,6 @@ const Interactions = (styleProps: StylePreviewProps) => {
           </button>
         </div>
 
-        <RailPreviewSwitch {...styleProps} />
         <nav className="flex-1 overflow-y-auto p-2">
           {items.length === 0 ? (
             <div className="px-3 py-4 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">
@@ -625,24 +498,16 @@ const Interactions = (styleProps: StylePreviewProps) => {
                 类型
               </p>
               {typeOptions.map((option) => (
-                <button
+                <FilterListItem
                   key={option.value}
-                  type="button"
+                  active={type === option.value}
                   onClick={() => {
                     setType(option.value);
                     setCurrentPage(1);
                   }}
-                  className={`mb-1 flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-                    type === option.value
-                      ? "bg-pink-50 text-pink-600 dark:bg-pink-500/10 dark:text-pink-400"
-                      : "text-gray-600 hover:bg-gray-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                  }`}
-                >
-                  <span>{option.label}</span>
-                  <span className="text-xs text-gray-400 dark:text-neutral-500">
-                    {formatPreviewCount(option.count, formatNumbers)}
-                  </span>
-                </button>
+                  label={option.label}
+                  count={formatCount(option.count)}
+                />
               ))}
 
               {/* 状态只给三档。内部判定有六个取值，但那是封面角标的事：
@@ -660,25 +525,17 @@ const Interactions = (styleProps: StylePreviewProps) => {
                         ? stateCounts.ended
                         : stateCounts.gone;
                 return (
-                  <button
+                  <FilterListItem
                     key={option.value}
-                    type="button"
-                    title={option.hint}
+                    active={state === option.value}
                     onClick={() => {
                       setState(option.value);
                       setCurrentPage(1);
                     }}
-                    className={`mb-1 flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-colors ${
-                      state === option.value
-                        ? "bg-pink-50 text-pink-600 dark:bg-pink-500/10 dark:text-pink-400"
-                        : "text-gray-600 hover:bg-gray-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                    }`}
-                  >
-                    <span className="truncate">{option.label}</span>
-                    <span className="shrink-0 text-xs text-gray-400 dark:text-neutral-500">
-                      {formatPreviewCount(count, formatNumbers)}
-                    </span>
-                  </button>
+                    label={option.label}
+                    count={formatCount(count)}
+                    hint={option.hint}
+                  />
                 );
               })}
             </>
@@ -687,7 +544,7 @@ const Interactions = (styleProps: StylePreviewProps) => {
 
         <div className="border-t border-gray-200 p-3 text-xs leading-relaxed text-gray-400 dark:border-neutral-800 dark:text-neutral-500">
           <p>
-            {lastSyncAt ? `上次同步 ${formatDateTime(lastSyncAt)}` : "尚未同步过"}
+            {lastSyncAt ? `上次同步 ${formatDateTimeMinutes(lastSyncAt)}` : "尚未同步过"}
             {progress?.trigger === "page" ? "（主页访问补抓）" : ""}
           </p>
           {syncHealth ? (
@@ -700,122 +557,69 @@ const Interactions = (styleProps: StylePreviewProps) => {
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1500px] px-6 py-5 lg:px-10">
           {/* 这个页面存在的理由，必须写清楚：不写用户不知道 B 站那边已经把数据删了 */}
-          {preview ? (
-            <details className="group mb-4 rounded-xl border border-pink-200/60 bg-pink-50/60 text-[13px] leading-6 text-gray-700 dark:border-pink-500/20 dark:bg-pink-500/5 dark:text-neutral-200">
-              <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 [&::-webkit-details-marker]:hidden">
-                <span className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 shrink-0 text-pink-500" aria-hidden="true" />
-                  B 站只展示最近 20 条，已记录的点赞和投币会保留在本地。
-                </span>
-                <span className="ml-auto inline-flex items-center gap-1 font-medium text-pink-700 dark:text-pink-300">
-                  这些日期是怎么来的？
-                  <ChevronDown className="h-4 w-4 group-open:rotate-180" aria-hidden="true" />
-                </span>
-              </summary>
-              <div className="mx-4 space-y-1 border-t border-pink-200/60 py-3 dark:border-pink-500/20">
-                <p><strong>点赞：</strong>没有实际点赞时间，首次同步的记录标为「早期」，之后显示本地首次记录日期。</p>
-                <p><strong>投币：</strong>优先显示实际投币时间，缺失时使用本地首次记录日期。</p>
-                <p>日期排序以右下角的日期为准。左上角是互动类型，右上角是异常状态，无法确认时标为「未判定」。悬停可查看更多信息。</p>
-              </div>
-            </details>
-          ) : (
-          <div className="mb-5 flex items-start gap-3 rounded-xl border border-pink-100 bg-pink-50/60 p-4 text-xs leading-relaxed text-pink-700 dark:border-pink-500/20 dark:bg-pink-500/5 dark:text-pink-200">
-            <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
-            <div>
-              <p className="font-medium">
-                B 站只保留最近 20 条点赞与投币记录，超出的部分在 B 站上再也查不到。
+          <details className="group mb-4 rounded-xl border border-pink-200/60 bg-pink-50/60 text-[13px] leading-6 text-gray-700 dark:border-pink-500/20 dark:bg-pink-500/5 dark:text-neutral-200">
+            <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 [&::-webkit-details-marker]:hidden">
+              <span className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 shrink-0 text-pink-500" aria-hidden="true" />B
+                站只展示最近 20 条，已记录的点赞和投币会保留在本地。
+              </span>
+              <span className="ml-auto inline-flex items-center gap-1 font-medium text-pink-700 dark:text-pink-300">
+                这些日期是怎么来的？
+                <ChevronDown className="h-4 w-4 group-open:rotate-180" aria-hidden="true" />
+              </span>
+            </summary>
+            <div className="mx-4 space-y-1 border-t border-pink-200/60 py-3 dark:border-pink-500/20">
+              <p>
+                <strong>点赞：</strong>
+                没有实际点赞时间，首次同步的记录标为「早期」，之后显示本地首次记录日期。
               </p>
-              <p className="mt-1 text-pink-600/90 dark:text-pink-200/80">
-                本页是这些记录的本地永久副本。封面左上角的图标表示类型，右上角只在真出问题时才出现状态角标；
-                掉出列表的条目不会被删除，判定不了就如实显示为「未判定」。
+              <p>
+                <strong>投币：</strong>优先显示实际投币时间，缺失时使用本地首次记录日期。
               </p>
-              <p className="mt-1 text-pink-600/90 dark:text-pink-200/80">
-                右下角是日期：投币用 B 站接口给的真实投币时间（接口偶尔不返回 time，
-                那种情况只能退回本地首次记录时间）；点赞接口不返回点赞时间，所以首轮记录标「早期」，
-                之后出现的显示本地首次记录日期。日期排序就用这一格，鼠标移到卡片上看完整说明。
+              <p>
+                日期排序以右下角的日期为准。左上角是互动类型，右上角是异常状态，无法确认时标为「未判定」。悬停可查看更多信息。
               </p>
             </div>
-          </div>
+          </details>
 
-          )}
-
-          <div className={`ui-filter-bar mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 ${preview ? "2xl:flex-row 2xl:items-center" : "md:flex-row md:items-center"}`}>
+          <div className="ui-filter-bar mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 2xl:flex-row 2xl:items-center">
             <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
               {INTERACTION_TYPE_LABEL[type]}
               <span className="whitespace-nowrap rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
-                {activeFilterLabel} {formatPreviewCount(filtered.length, formatNumbers)} 个视频
+                {activeFilterLabel} {formatCount(filtered.length)} 个视频
               </span>
             </h1>
 
             <div className="flex flex-wrap items-center gap-3">
-              <div className="relative flex w-72 max-w-full items-center rounded-full border border-gray-200 bg-gray-50 transition-all focus-within:border-pink-400 focus-within:bg-white dark:border-neutral-700 dark:bg-neutral-800 dark:focus-within:bg-neutral-800">
-                <Search className="ml-3.5 h-4 w-4 shrink-0 text-gray-400 dark:text-neutral-500" />
-                <input
-                  type="text"
-                  value={keyword}
-                  onChange={(event) => {
-                    setKeyword(event.target.value);
-                    setCurrentPage(1);
-                  }}
-                  placeholder="搜索标题、原名或 UP 主…"
-                  className="min-w-0 flex-1 bg-transparent py-1.5 pl-2.5 pr-8 text-sm text-gray-700 placeholder-gray-400 focus:outline-none dark:text-neutral-100 dark:placeholder-neutral-500"
-                />
-                {keyword ? (
-                  <button
-                    type="button"
-                    aria-label="清空搜索"
-                    onClick={() => {
-                      setKeyword("");
-                      setCurrentPage(1);
-                    }}
-                    className="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 hover:text-gray-600 dark:text-neutral-500 dark:hover:text-neutral-300"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                ) : null}
-              </div>
+              <SearchInput
+                className={`${SEARCH_INPUT_PILL_CLASS} w-72`}
+                inputClassName={SEARCH_INPUT_FIELD_CLASS}
+                value={keyword}
+                onChange={(value) => {
+                  setKeyword(value);
+                  setCurrentPage(1);
+                }}
+                onClear={() => {
+                  setKeyword("");
+                  setCurrentPage(1);
+                }}
+                placeholder="搜索标题、原名或 UP 主…"
+                ariaLabel="搜索互动记录"
+              />
 
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => setSortMenuOpen((open) => !open)}
-                  className="flex items-center gap-1 rounded-full border border-gray-200 bg-gray-50 px-3.5 py-1.5 text-sm text-gray-600 transition-colors hover:text-pink-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-300"
-                >
-                  {sortLabel}
-                  <ChevronDown className="h-3 w-3" />
-                </button>
-                {sortMenuOpen ? (
-                  <>
-                    <button
-                      type="button"
-                      aria-label="关闭排序菜单"
-                      className="fixed inset-0 z-10 cursor-default"
-                      onClick={() => setSortMenuOpen(false)}
-                    />
-                    <div className="absolute right-0 top-full z-20 mt-2 w-44 overflow-hidden rounded-lg border border-gray-100 bg-white py-1 shadow-lg dark:border-neutral-800 dark:bg-neutral-900">
-                      {SORTS.map((option) => (
-                        <button
-                          key={option.value}
-                          type="button"
-                          title={option.hint}
-                          onClick={() => {
-                            setSort(option.value);
-                            setSortMenuOpen(false);
-                            setCurrentPage(1);
-                          }}
-                          className={`w-full px-4 py-2 text-left text-sm transition-colors ${
-                            sort === option.value
-                              ? "bg-pink-50 font-medium text-pink-600 dark:bg-pink-500/10 dark:text-pink-400"
-                              : "text-gray-600 hover:bg-gray-50 dark:text-neutral-300 dark:hover:bg-neutral-800"
-                          }`}
-                        >
-                          {option.label}
-                        </button>
-                      ))}
-                    </div>
-                  </>
-                ) : null}
-              </div>
+              <SortMenu
+                value={sort}
+                options={SORTS.map((option) => ({
+                  value: option.value,
+                  label: option.label,
+                  hint: option.hint,
+                }))}
+                onChange={(value) => {
+                  setSort(value);
+                  setCurrentPage(1);
+                }}
+                ariaLabel="排序互动记录"
+              />
 
               {/* 管理入口放在「立即同步」旁边：侧边栏底部那个位置在长列表里
                   根本看不到，用户找不到删除功能。 */}
@@ -832,28 +636,6 @@ const Interactions = (styleProps: StylePreviewProps) => {
                 }`}
               >
                 {managing ? "退出管理" : "管理记录"}
-              </button>
-
-              <button
-                type="button"
-                onClick={handleIgnoreAllEnded}
-                title="批量忽略已取消的点赞（记录保留在库里，可在忽略名单中恢复）"
-                className="rounded-full border border-gray-200 px-4 py-1.5 text-sm text-gray-600 transition-colors hover:border-pink-300 hover:text-pink-500 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-pink-500/50 dark:hover:text-pink-400"
-              >
-                一键忽略已取消的点赞
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setManageIgnoredOpen(true)}
-                className="rounded-full border border-gray-200 px-4 py-1.5 text-sm text-gray-600 transition-colors hover:border-pink-300 hover:text-pink-500 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-pink-500/50 dark:hover:text-pink-400"
-              >
-                忽略名单
-                {ignoredRecords.length > 0 ? (
-                  <span className="ml-1 tabular-nums text-xs text-gray-400 dark:text-neutral-500">
-                    {ignoredRecords.length}
-                  </span>
-                ) : null}
               </button>
 
               <button
@@ -927,7 +709,6 @@ const Interactions = (styleProps: StylePreviewProps) => {
                           : [...current, item.id],
                       )
                     }
-                    onIgnore={() => void handleIgnore([item])}
                   />
                 ))}
               </div>
@@ -975,9 +756,7 @@ const Interactions = (styleProps: StylePreviewProps) => {
             </p>
             <button
               type="button"
-              onClick={() =>
-                setDeletePending(items.filter((entry) => selected.includes(entry.id)))
-              }
+              onClick={() => setDeletePending(items.filter((entry) => selected.includes(entry.id)))}
               disabled={selected.length === 0 || isDeleting}
               className="rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-500/30 dark:text-red-400 dark:hover:bg-red-500/10"
             >
@@ -989,138 +768,40 @@ const Interactions = (styleProps: StylePreviewProps) => {
 
       {/* 删除确认。必须说清"仍在列表里的条目会被下次同步抓回来"，
           否则用户会以为删除没生效 */}
-      {deletePending ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget && !isDeleting) setDeletePending(null);
-          }}
-        >
-          <div className="w-full max-w-md rounded-xl bg-white shadow-xl dark:bg-neutral-900">
-            <div className="p-5">
-              <h3 className="text-base font-bold text-gray-900 dark:text-neutral-100">
-                确认删除这 {deletePending.length} 条互动记录？
-              </h3>
-              <p className="mt-2 text-sm leading-relaxed text-gray-500 dark:text-neutral-400">
-                互动记录是纯记录，删除后不会影响消失档案。
-              </p>
-              <p className="mt-2 rounded-lg bg-amber-50 p-2.5 text-xs leading-relaxed text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
-                注意：**仍在 B 站点赞/投币列表**里的条目，下次同步会重新抓回来；
-                已经掉出列表（窗口外）的才会真正消失。所以删「取消点赞」这类窗口外的记录才会彻底清掉。
-              </p>
-              <ul className="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-lg bg-gray-50 p-2 text-xs dark:bg-neutral-800/60">
-                {deletePending.slice(0, 8).map((entry) => (
-                  <li key={entry.id} className="truncate text-gray-700 dark:text-neutral-200">
-                    <span className="mr-1.5 rounded bg-white px-1.5 py-0.5 text-gray-500 dark:bg-neutral-800 dark:text-neutral-400">
-                      {entry.type === "like" ? "点赞" : "投币"}
-                    </span>
-                    {entry.title || entry.bvid}
-                  </li>
-                ))}
-                {deletePending.length > 8 ? (
-                  <li className="pt-1 text-gray-400 dark:text-neutral-500">
-                    还有 {deletePending.length - 8} 条…
-                  </li>
-                ) : null}
-              </ul>
-            </div>
-            <div className="flex justify-end gap-2 border-t border-gray-100 p-4 dark:border-neutral-800">
-              <button
-                type="button"
-                onClick={() => setDeletePending(null)}
-                disabled={isDeleting}
-                className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleDeleteConfirmed(deletePending)}
-                disabled={isDeleting}
-                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:opacity-50"
-              >
-                {isDeleting ? "删除中…" : `确认删除 ${deletePending.length} 条`}
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
-      {/* 忽略名单：误触清理之后可以在这里恢复 */}
-      {manageIgnoredOpen ? (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 px-4 backdrop-blur-sm"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setManageIgnoredOpen(false);
-          }}
-        >
-          <div className="w-full max-w-lg rounded-xl bg-white shadow-xl dark:bg-neutral-900">
-            <div className="flex items-center justify-between border-b border-gray-100 p-5 dark:border-neutral-800">
-              <h3 className="text-base font-bold text-gray-900 dark:text-neutral-100">
-                忽略名单（{ignoredRecords.length}）
-              </h3>
-              <button
-                type="button"
-                aria-label="关闭忽略名单"
-                onClick={() => setManageIgnoredOpen(false)}
-                className="rounded-md p-1.5 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="p-5">
-              <p className="text-xs leading-relaxed text-gray-500 dark:text-neutral-400">
-                这些记录只是不在列表里显示，数据仍完整保存在本地。恢复后会重新出现在对应类型的列表中。
-              </p>
-              {ignoredRecords.length === 0 ? (
-                <p className="py-10 text-center text-sm text-gray-400 dark:text-neutral-500">
-                  还没有忽略任何记录。
-                </p>
-              ) : (
-                <ul className="mt-3 max-h-72 space-y-1 overflow-y-auto rounded-lg bg-gray-50 p-2 text-xs dark:bg-neutral-800/60">
-                  {ignoredRecords.map((entry) => (
-                    <li
-                      key={entry.id}
-                      className="flex items-center justify-between gap-2 rounded px-2 py-1.5"
-                    >
-                      <span className="min-w-0 flex-1 truncate text-gray-700 dark:text-neutral-200">
-                        <span className="mr-1.5 rounded bg-white px-1.5 py-0.5 text-gray-500 dark:bg-neutral-800 dark:text-neutral-400">
-                          {entry.type === "like" ? "点赞" : "投币"}
-                        </span>
-                        {entry.title || entry.bvid}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleUnignore([entry.id])}
-                        className="shrink-0 rounded border border-gray-200 px-2 py-1 text-xs text-gray-600 transition-colors hover:border-pink-300 hover:text-pink-600 dark:border-neutral-700 dark:text-neutral-300 dark:hover:text-pink-400"
-                      >
-                        恢复
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            <div className="flex justify-end gap-2 border-t border-gray-100 p-4 dark:border-neutral-800">
-              <button
-                type="button"
-                onClick={() => void handleUnignore(ignoredRecords.map((entry) => entry.id))}
-                disabled={ignoredRecords.length === 0}
-                className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
-              >
-                全部恢复
-              </button>
-              <button
-                type="button"
-                onClick={() => setManageIgnoredOpen(false)}
-                className="rounded-lg bg-pink-500 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-pink-600"
-              >
-                完成
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <ConfirmDialog
+        open={deletePending !== null}
+        onClose={() => setDeletePending(null)}
+        onConfirm={() => {
+          if (deletePending) void handleDeleteConfirmed(deletePending);
+        }}
+        title={`确认删除这 ${deletePending?.length ?? 0} 条互动记录？`}
+        description="互动记录是纯记录，删除后不会影响消失档案。"
+        confirmLabel={`确认删除 ${deletePending?.length ?? 0} 条`}
+        pendingLabel="删除中…"
+        isPending={isDeleting}
+        labelledBy="interactions-delete-title"
+        describedBy="interactions-delete-desc"
+      >
+        <p className="mt-2 rounded-lg bg-amber-50 p-2.5 text-xs leading-relaxed text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
+          注意：**仍在 B 站点赞/投币列表**里的条目，下次同步会重新抓回来；
+          已经掉出列表（窗口外）的才会真正消失。所以删「取消点赞」这类窗口外的记录才会彻底清掉。
+        </p>
+        <ul className="mt-3 max-h-40 space-y-1 overflow-y-auto rounded-lg bg-gray-50 p-2 text-xs dark:bg-neutral-800/60">
+          {deletePending?.slice(0, 8).map((entry) => (
+            <li key={entry.id} className="truncate text-gray-700 dark:text-neutral-200">
+              <span className="mr-1.5 rounded bg-white px-1.5 py-0.5 text-gray-500 dark:bg-neutral-800 dark:text-neutral-400">
+                {entry.type === "like" ? "点赞" : "投币"}
+              </span>
+              {entry.title || entry.bvid}
+            </li>
+          ))}
+          {(deletePending?.length ?? 0) > 8 ? (
+            <li className="pt-1 text-gray-400 dark:text-neutral-500">
+              还有 {(deletePending?.length ?? 0) - 8} 条…
+            </li>
+          ) : null}
+        </ul>
+      </ConfirmDialog>
     </div>
   );
 };

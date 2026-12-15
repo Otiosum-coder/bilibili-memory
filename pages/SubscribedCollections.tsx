@@ -22,27 +22,14 @@ import {
   LibraryBig,
   RefreshCw,
   RotateCcw,
-  Search,
   Trash2,
-  X,
 } from "lucide-react";
 import { Pagination } from "../components/Pagination";
-import {
-  formatPreviewCount,
-  RailPreviewSwitch,
-  type StylePreviewProps,
-} from "../components/StylePreviewSwitch";
+import { ContentSearchBar, type ContentSearchType } from "../components/ContentSearchBar";
+import { ConfirmDialog } from "../components/ConfirmDialog";
+import { SearchInput } from "../components/SearchInput";
 import { formatInteractionDuration } from "../utils/interactionQuery";
-
-type SearchType = "all" | "title" | "up" | "bvid" | "avid";
-
-const SEARCH_OPTIONS: { value: SearchType; label: string }[] = [
-  { value: "all", label: "综合搜索" },
-  { value: "title", label: "视频标题" },
-  { value: "up", label: "UP 主" },
-  { value: "bvid", label: "视频 BV 号" },
-  { value: "avid", label: "视频 AV 号" },
-];
+import { formatCount } from "../utils/format";
 
 const CollectionGroup = ({
   title,
@@ -53,19 +40,26 @@ const CollectionGroup = ({
   count: string | number;
   children: React.ReactNode;
 }) => (
-  <details open className="group border-b border-gray-200/70 pb-1 last:border-0 dark:border-white/10">
+  <details
+    open
+    className="group border-b border-gray-200/70 pb-1 last:border-0 dark:border-white/10"
+  >
     <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2 py-3 text-sm font-semibold text-gray-700 hover:bg-pink-50 dark:text-neutral-200 dark:hover:bg-white/5 [&::-webkit-details-marker]:hidden">
-      <ChevronDownIcon className="h-4 w-4 -rotate-90 text-pink-500 group-open:rotate-0" aria-hidden="true" />
+      <ChevronDownIcon
+        className="h-4 w-4 -rotate-90 text-pink-500 group-open:rotate-0"
+        aria-hidden="true"
+      />
       {title}
-      <span className="ml-auto text-xs font-medium tabular-nums text-gray-500 dark:text-neutral-400">{count}</span>
+      <span className="ml-auto text-xs font-medium tabular-nums text-gray-500 dark:text-neutral-400">
+        {count}
+      </span>
     </summary>
     {children}
   </details>
 );
 
-export const SubscribedCollections = (styleProps: StylePreviewProps) => {
-  const { preview, formatNumbers } = styleProps;
-  const count = (value: number) => formatPreviewCount(value, formatNumbers);
+export const SubscribedCollections = () => {
+  const count = formatCount;
   const [searchParams] = useSearchParams();
   const [collections, setCollections] = useState<SubscribedCollection[]>([]);
   const [selectedCollectionId, setSelectedCollectionId] = useState<number | null>(null);
@@ -86,7 +80,7 @@ export const SubscribedCollections = (styleProps: StylePreviewProps) => {
   const resourceRefreshesRef = useRef(new Map<number, Promise<void>>());
   const [currentPage, setCurrentPage] = useState(1);
   const [keyword, setKeyword] = useState("");
-  const [searchType, setSearchType] = useState<SearchType>("all");
+  const [searchType, setSearchType] = useState<ContentSearchType>("all");
   const [isSearchKindDropdownOpen, setIsSearchKindDropdownOpen] = useState(false);
   const [collectionArchives, setCollectionArchives] = useState<CollectionArchive[]>([]);
   const [archiveDetail, setArchiveDetail] = useState<CollectionArchive | null>(null);
@@ -160,9 +154,7 @@ export const SubscribedCollections = (styleProps: StylePreviewProps) => {
     try {
       await deleteCollectionArchives([archiveDetail.id]);
       pendingArchiveRef.current = archiveDetail;
-      setCollectionArchives((current) =>
-        current.filter((item) => item.id !== archiveDetail.id),
-      );
+      setCollectionArchives((current) => current.filter((item) => item.id !== archiveDetail.id));
       setArchiveDeleteConfirm(false);
       setArchiveDetail(null);
       setArchiveResources([]);
@@ -256,9 +248,7 @@ export const SubscribedCollections = (styleProps: StylePreviewProps) => {
       const archive = await getAllVanishArchive();
       for (const entry of archive) {
         if (entry.kind !== "collection") continue;
-        const cid = Number(
-          (entry.item as { collection_id?: unknown } | undefined)?.collection_id,
-        );
+        const cid = Number((entry.item as { collection_id?: unknown } | undefined)?.collection_id);
         if (!Number.isFinite(cid)) continue;
         if (liveIdsByColl.get(cid)?.has(String(entry.sourceId))) continue;
         counts.set(cid, (counts.get(cid) ?? 0) + 1);
@@ -463,11 +453,8 @@ export const SubscribedCollections = (styleProps: StylePreviewProps) => {
 
   const startIndex = (visiblePage - 1) * pageSize;
   const currentResources = filteredResources.slice(startIndex, startIndex + pageSize);
-  const searchLabel =
-    SEARCH_OPTIONS.find((option) => option.value === searchType)?.label || "综合搜索";
-
-  const active = preview ? collections.filter((collection) => !collection.localRestore) : collections;
-  const restored = preview ? collections.filter((collection) => collection.localRestore) : [];
+  const active = collections.filter((collection) => !collection.localRestore);
+  const restored = collections.filter((collection) => collection.localRestore);
   const selectedStyle = "bg-pink-50 text-pink-700 dark:bg-pink-500/15 dark:text-pink-300";
   const collectionRow = (collection: SubscribedCollection) => (
     <button
@@ -481,12 +468,14 @@ export const SubscribedCollections = (styleProps: StylePreviewProps) => {
       }}
       className={`mb-1 w-full rounded-lg p-3 text-left transition-colors ${
         selectedCollectionId === collection.id
-          ? preview ? selectedStyle : "bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400"
+          ? selectedStyle
           : "hover:bg-gray-100 dark:hover:bg-neutral-800"
       }`}
     >
       <div className="flex min-w-0 items-center gap-1.5">
-        <span className="truncate font-medium" title={collection.title}>{collection.title}</span>
+        <span className="truncate font-medium" title={collection.title}>
+          {collection.title}
+        </span>
         {collection.localRestore && (
           <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:bg-amber-500/10 dark:text-amber-400">
             本地恢复
@@ -510,23 +499,20 @@ export const SubscribedCollections = (styleProps: StylePreviewProps) => {
         onClick={() => void openArchiveDetail(archive)}
         className={`mb-1 w-full rounded-lg p-3 text-left transition-colors ${
           archiveDetail?.id === archive.id
-            ? preview ? selectedStyle : "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"
+            ? selectedStyle
             : "hover:bg-amber-50 dark:hover:bg-amber-500/10"
         }`}
       >
         <div className="flex min-w-0 items-center gap-2">
-          <span
-            className={`truncate font-medium ${preview && archiveDetail?.id === archive.id ? "" : "text-gray-700 dark:text-neutral-300"}`}
-            title={title}
-          >
+          <span className="truncate font-medium text-gray-700 dark:text-neutral-300" title={title}>
             {title}
           </span>
           <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/10 dark:text-amber-400">
-            {preview ? reason : "本地备份"}
+            {reason}
           </span>
         </div>
         <div className="mt-1 truncate text-xs text-gray-400 dark:text-neutral-500">
-          {preview ? archive.upper?.name || "未知 UP 主" : reason} · {count(archive.resourceCount)} 条
+          {archive.upper?.name || "未知 UP 主"} · {count(archive.resourceCount)} 条
         </div>
       </button>
     );
@@ -552,27 +538,17 @@ export const SubscribedCollections = (styleProps: StylePreviewProps) => {
           </button>
         </div>
 
-        <RailPreviewSwitch {...styleProps} />
         <div className="p-2">
-          {preview ? (
-            <>
-              {active.length > 0 && (
-                <CollectionGroup title="正在订阅" count={count(active.length)}>
-                  {active.map(collectionRow)}
-                </CollectionGroup>
-              )}
-              {restored.length + archiveRows.length > 0 && (
-                <CollectionGroup title="本地备份" count={count(restored.length + archiveRows.length)}>
-                  {restored.map(collectionRow)}
-                  {archiveRows}
-                </CollectionGroup>
-              )}
-            </>
-          ) : (
-            <>
-              {collections.map(collectionRow)}
+          {active.length > 0 && (
+            <CollectionGroup title="正在订阅" count={count(active.length)}>
+              {active.map(collectionRow)}
+            </CollectionGroup>
+          )}
+          {restored.length + archiveRows.length > 0 && (
+            <CollectionGroup title="本地备份" count={count(restored.length + archiveRows.length)}>
+              {restored.map(collectionRow)}
               {archiveRows}
-            </>
+            </CollectionGroup>
           )}
 
           {!isSyncingCollections && collections.length === 0 && collectionArchives.length === 0 && (
@@ -612,77 +588,23 @@ export const SubscribedCollections = (styleProps: StylePreviewProps) => {
               </div>
 
               <div className="flex items-center gap-3 w-full md:w-auto">
-                <div className="relative flex-1 md:w-[32rem] group flex items-center bg-gray-50 dark:bg-neutral-800 border border-gray-200 dark:border-neutral-700 rounded-full transition-all duration-300 shadow-sm hover:shadow-md focus-within:bg-white dark:focus-within:bg-neutral-800 focus-within:ring-2 focus-within:ring-blue-100 dark:focus-within:ring-blue-500/20 focus-within:border-blue-400 dark:focus-within:border-blue-500">
-                  <div className="relative">
-                    <button
-                      type="button"
-                      className="pl-4 pr-3 py-2 text-sm text-gray-600 dark:text-neutral-300 font-medium border-r border-gray-200 dark:border-neutral-700 hover:text-blue-600 dark:hover:text-blue-400 flex items-center gap-1 transition-colors whitespace-nowrap"
-                      onClick={() => setIsSearchKindDropdownOpen((open) => !open)}
-                    >
-                      <span>{searchLabel}</span>
-                      <ChevronDownIcon className="w-3 h-3 text-gray-400 dark:text-neutral-500" />
-                    </button>
-
-                    {isSearchKindDropdownOpen && (
-                      <>
-                        <button
-                          type="button"
-                          aria-label="关闭搜索类型菜单"
-                          className="fixed inset-0 z-10 cursor-default"
-                          onClick={() => setIsSearchKindDropdownOpen(false)}
-                        />
-                        <div className="absolute top-full left-0 mt-2 w-32 bg-white dark:bg-neutral-900 rounded-lg shadow-lg border border-gray-100 dark:border-neutral-800 py-1 z-20 overflow-hidden">
-                          {SEARCH_OPTIONS.map((option) => (
-                            <button
-                              key={option.value}
-                              type="button"
-                              className={`w-full text-left px-4 py-2 text-sm transition-colors ${
-                                searchType === option.value
-                                  ? "bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium"
-                                  : "text-gray-600 dark:text-neutral-300 hover:bg-gray-50 dark:hover:bg-neutral-800"
-                              }`}
-                              onClick={() => {
-                                setSearchType(option.value);
-                                setIsSearchKindDropdownOpen(false);
-                                setCurrentPage(1);
-                              }}
-                            >
-                              {option.label}
-                            </button>
-                          ))}
-                        </div>
-                      </>
-                    )}
-                  </div>
-
-                  <input
-                    type="text"
-                    className="flex-1 min-w-0 bg-transparent border-none focus:ring-0 pl-4 pr-10 py-2 text-sm text-gray-700 dark:text-neutral-100 placeholder-gray-400 dark:placeholder-neutral-500 focus:outline-none"
-                    placeholder="搜索..."
-                    value={keyword}
-                    onChange={(event) => {
-                      setKeyword(event.target.value);
-                      setCurrentPage(1);
-                    }}
-                  />
-                  {keyword ? (
-                    <button
-                      type="button"
-                      aria-label="清空搜索"
-                      onClick={() => {
-                        setKeyword("");
-                        setCurrentPage(1);
-                      }}
-                      className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 dark:text-neutral-500 hover:text-gray-600 dark:hover:text-neutral-300 transition-colors"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  ) : (
-                    <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
-                      <Search className="h-4 w-4 text-gray-400 dark:text-neutral-500" />
-                    </div>
-                  )}
-                </div>
+                <ContentSearchBar
+                  className="min-w-0 flex-1 md:w-[32rem] md:flex-none"
+                  searchType={searchType}
+                  onSearchTypeChange={(type) => {
+                    setSearchType(type);
+                    setCurrentPage(1);
+                  }}
+                  isMenuOpen={isSearchKindDropdownOpen}
+                  onMenuOpenChange={setIsSearchKindDropdownOpen}
+                  keyword={keyword}
+                  onKeywordChange={(value) => {
+                    setKeyword(value);
+                    setCurrentPage(1);
+                  }}
+                  placeholder="搜索..."
+                  ariaLabel="搜索合集视频"
+                />
 
                 {isSyncingResources && (
                   <span className="flex items-center gap-1.5 whitespace-nowrap text-xs text-gray-400 dark:text-neutral-500">
@@ -732,32 +654,24 @@ export const SubscribedCollections = (styleProps: StylePreviewProps) => {
               </div>
 
               <div className="flex w-full items-center gap-3 md:w-auto">
-                <div className="relative flex flex-1 items-center rounded-full border border-gray-200 bg-gray-50 shadow-sm transition-all duration-300 focus-within:border-amber-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-amber-100 dark:border-neutral-700 dark:bg-neutral-800 dark:focus-within:bg-neutral-800 dark:focus-within:ring-amber-500/20 md:w-[24rem]">
-                  <Search className="ml-3 h-4 w-4 shrink-0 text-gray-400 dark:text-neutral-500" />
-                  <input
-                    type="text"
-                    className="min-w-0 flex-1 border-none bg-transparent py-2 pl-2 pr-8 text-sm text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-0 dark:text-neutral-100 dark:placeholder-neutral-500"
-                    placeholder="搜索本地备份..."
-                    value={keyword}
-                    onChange={(event) => {
-                      setKeyword(event.target.value);
-                      setCurrentPage(1);
-                    }}
-                  />
-                  {keyword ? (
-                    <button
-                      type="button"
-                      aria-label="清空搜索"
-                      onClick={() => {
-                        setKeyword("");
-                        setCurrentPage(1);
-                      }}
-                      className="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 transition-colors hover:text-gray-600 dark:hover:text-neutral-300"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  ) : null}
-                </div>
+                <SearchInput
+                  className="relative flex flex-1 items-center rounded-full border border-gray-200 bg-gray-50 shadow-sm transition-all duration-300 focus-within:border-amber-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-amber-100 dark:border-neutral-700 dark:bg-neutral-800 dark:focus-within:bg-neutral-800 dark:focus-within:ring-amber-500/20 md:w-[24rem]"
+                  inputClassName="min-w-0 flex-1 border-none bg-transparent py-2 pl-2 pr-8 text-sm text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-0 dark:text-neutral-100 dark:placeholder-neutral-500"
+                  iconClassName="ml-3 h-4 w-4 shrink-0 text-gray-400 dark:text-neutral-500"
+                  clearButtonClassName="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 transition-colors hover:text-gray-600 dark:hover:text-neutral-300"
+                  clearIconClassName="h-4 w-4"
+                  value={keyword}
+                  onChange={(value) => {
+                    setKeyword(value);
+                    setCurrentPage(1);
+                  }}
+                  onClear={() => {
+                    setKeyword("");
+                    setCurrentPage(1);
+                  }}
+                  placeholder="搜索本地备份..."
+                  ariaLabel="搜索本地备份"
+                />
                 <button
                   type="button"
                   onClick={() => setArchiveDeleteConfirm(true)}
@@ -852,10 +766,7 @@ export const SubscribedCollections = (styleProps: StylePreviewProps) => {
                           onClick={(event) => {
                             event.preventDefault();
                             event.stopPropagation();
-                            window.open(
-                              `https://space.bilibili.com/${item.author_mid}`,
-                              "_blank",
-                            );
+                            window.open(`https://space.bilibili.com/${item.author_mid}`, "_blank");
                           }}
                           className="hover:text-[#fb7299] transition-colors cursor-pointer truncate text-left"
                         >
@@ -896,37 +807,28 @@ export const SubscribedCollections = (styleProps: StylePreviewProps) => {
         </div>
       </main>
 
-
-      {archiveDeleteConfirm && archiveDetail ? (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl dark:bg-neutral-900">
-            <h3 className="text-lg font-bold">删除这个合集备份？</h3>
-            <p className="mt-2 text-sm leading-6 text-gray-500 dark:text-neutral-400">
+      <ConfirmDialog
+        open={archiveDeleteConfirm && archiveDetail !== null}
+        onClose={() => setArchiveDeleteConfirm(false)}
+        onConfirm={() => void handleArchiveDelete()}
+        title="删除这个合集备份？"
+        description={
+          archiveDetail ? (
+            <>
               「{archiveDetail.title || `合集 ${archiveDetail.id}`}」的本地备份和已保存的{" "}
-              {archiveDetail.resourceCount || archiveResources.length} 条内容会被清理。
-              不会取消 B 站订阅，5 秒内可以撤销。
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={archiveDeleting}
-                onClick={() => setArchiveDeleteConfirm(false)}
-                className="rounded-lg border border-gray-200 px-4 py-2 text-sm text-gray-600 hover:bg-gray-50 disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                disabled={archiveDeleting}
-                onClick={() => void handleArchiveDelete()}
-                className="rounded-lg bg-red-500 px-4 py-2 text-sm font-medium text-white hover:bg-red-600 disabled:opacity-50"
-              >
-                {archiveDeleting ? "删除中..." : "确认删除"}
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+              {archiveDetail.resourceCount || archiveResources.length} 条内容会被清理。 不会取消 B
+              站订阅，5 秒内可以撤销。
+            </>
+          ) : null
+        }
+        confirmLabel="确认删除"
+        pendingLabel="删除中..."
+        isPending={archiveDeleting}
+        labelledBy="collections-archive-delete-title"
+        describedBy="collections-archive-delete-desc"
+        zIndex={80}
+        overlayClassName="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4"
+      />
 
       {archiveUndo ? (
         <div className="fixed bottom-6 left-1/2 z-[90] flex -translate-x-1/2 items-center gap-4 rounded-xl bg-neutral-900 px-5 py-3 text-sm text-white shadow-2xl dark:bg-white dark:text-neutral-900">
