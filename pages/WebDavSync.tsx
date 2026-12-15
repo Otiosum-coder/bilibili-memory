@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   CheckCircle2,
+  ChevronDown,
   Clock3,
   CloudDownload,
   CloudUpload,
@@ -31,6 +32,9 @@ import {
   WEBDAV_AUTO_SYNC_ENABLED,
   WEBDAV_AUTO_SYNC_INTERVAL,
   LOCAL_HISTORY_BACKUP_ENABLED,
+  LOCAL_HISTORY_BACKUP_ITEMS,
+  DEFAULT_LOCAL_HISTORY_BACKUP_ITEMS,
+  LOCAL_HISTORY_BACKUP_LAST_FILE_NAME,
   LOCAL_HISTORY_BACKUP_LAST_SUCCESS_AT,
   LOCAL_HISTORY_BACKUP_LAST_RECORD_COUNT,
   LOCAL_HISTORY_BACKUP_LAST_ERROR,
@@ -62,6 +66,7 @@ import {
   getAllFormerNames,
   getAllFollowingEvents,
   getBackupLocalIds,
+  getBackupHistoryIds,
   getAllInteractions,
   getAllIgnoredInteractions,
   getAllVanishedFavResources,
@@ -88,15 +93,20 @@ import {
   mergeHistoryV2Backup,
 } from "@/utils/db";
 import {
-  HistoryItem,
-  HistoryV2Backup,
-  LikedMusic,
   FavoriteFolder,
   SubscribedCollection,
+  type LocalHistoryBackupResult,
 } from "@/utils/types";
+import {
+  formatPreviewCount,
+  StylePreviewSwitch,
+  type StylePreviewProps,
+} from "@/components/StylePreviewSwitch";
 import { LocalHistoryBackupPanel } from "@/components/LocalHistoryBackupPanel";
 import { BackupItemsPicker } from "@/components/BackupItemsPicker";
 import { buildBackupPreview, formatBackupPreview } from "@/utils/backupPreview";
+import { buildHistoryBackupJson } from "@/utils/localHistoryBackup";
+import { restoreBackupPayload } from "@/utils/backupRestore";
 import {
   buildFavoritesCsv,
   buildFavoritesMarkdown,
@@ -227,7 +237,7 @@ const DATA_ITEMS: DataItemDef[] = [
  * 不依赖这个列表，删掉会破坏对老数据的兼容。
  */
 const SELECTABLE_DATA_ITEMS = DATA_ITEMS.filter(
-  (item) => item.key !== "vanishedFavResources",
+  (item) => item.key !== "vanishedFavResources" && item.key !== "ignoredInteractions",
 );
 
 const HISTORY_V2_FILE = "history-v2.json";
@@ -295,7 +305,93 @@ const defaultConfig: WebDavConfig = {
   basePath: "/bilibili-history/",
 };
 
-const WebDavSync = () => {
+const LocalBackupDetails = ({
+  result,
+  fileName,
+  currentItems,
+  formatNumbers,
+}: {
+  result?: LocalHistoryBackupResult;
+  fileName: string;
+  currentItems: WebDavSyncItems;
+  formatNumbers: boolean;
+}) => {
+  const count = (value: number) => formatPreviewCount(value, formatNumbers);
+  const counts = result?.itemCounts;
+  const images = result?.images;
+  const selected = DATA_ITEMS.filter((item) => currentItems[item.key]);
+  const itemLabel = ({ key, label }: DataItemDef) =>
+    key === "vanishedFavResources" ? "旧版消失档案" : label;
+  return (
+    <div id="local-backup-details" className="grid gap-5 rounded-2xl border border-pink-200/70 bg-white/80 p-5 text-sm sm:col-span-3 lg:grid-cols-[2fr_1fr] dark:border-white/10 dark:bg-neutral-900/80">
+      <section className="min-w-0">
+        <h3 className="flex flex-wrap items-center gap-2 font-semibold">
+          <FileJson2 className="h-4 w-4 text-pink-500" aria-hidden="true" />
+          最近写入的文件
+          <span className="break-all text-xs font-normal text-gray-500 dark:text-neutral-400">
+            {fileName || "未记录文件名"}
+          </span>
+        </h3>
+        {counts ? (
+          <dl className="mt-3 grid gap-x-6 gap-y-2 text-xs sm:grid-cols-2">
+            {DATA_ITEMS.map((item) => {
+              const { key } = item;
+              const value = counts[key];
+              if (key === "vanishedFavResources" && value === undefined) return null;
+              return (
+                <div key={key} className="flex flex-wrap justify-between gap-1 border-b border-gray-200/60 pb-1.5 dark:border-white/10">
+                  <dt className="text-gray-600 dark:text-neutral-300">
+                    {itemLabel(item)}
+                  </dt>
+                  <dd className="font-medium tabular-nums">
+                    {value === undefined ? (
+                      <span className="font-normal text-gray-500 dark:text-neutral-400">未包含</span>
+                    ) : key === "history" ? (
+                      <>{result.contentCount !== undefined && `${count(result.contentCount)} 个内容 · `}{count(value)} 次观看</>
+                    ) : `${count(value)} 条`}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        ) : (
+          <div className="mt-2 space-y-2 text-xs leading-5 text-gray-600 dark:text-neutral-300">
+            <p>未记录这份文件的分项数量。观看次数来自最近一次包含历史记录的备份，不一定对应这份文件。</p>
+            <p><strong>当前备份范围：</strong>{selected.map(itemLabel).join("、") || "未选择"}</p>
+          </div>
+        )}
+      </section>
+      <section className="border-t border-gray-200/70 pt-4 lg:border-l lg:border-t-0 lg:pl-5 lg:pt-0 dark:border-white/10">
+        <h3 className="flex items-center gap-2 font-semibold">
+          <ImageIcon className="h-4 w-4 text-pink-500" aria-hidden="true" />
+          归档图片
+          {images && <span className="text-xs font-normal tabular-nums">共 {count(images.total)} 张</span>}
+        </h3>
+        {images ? (
+          <dl className="mt-3 grid grid-cols-3 gap-2 text-xs text-gray-600 dark:text-neutral-300">
+            <div><dt>新增</dt><dd className="mt-1 text-base font-semibold tabular-nums">{count(images.written)}</dd></div>
+            <div><dt>已存在</dt><dd className="mt-1 text-base font-semibold tabular-nums">{count(images.skipped)}</dd></div>
+            <div className={images.failed ? "text-amber-700 dark:text-amber-300" : ""}>
+              <dt>失败</dt><dd className="mt-1 text-base font-semibold tabular-nums">{count(images.failed)}</dd>
+            </div>
+          </dl>
+        ) : images === null ? (
+          <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">图片备份未完成，JSON 文件已写入。</p>
+        ) : (
+          <p className="mt-2 text-xs leading-5 text-gray-600 dark:text-neutral-300">未记录。图片单独保存在 images/ 目录，不计入观看次数。</p>
+        )}
+      </section>
+      <p className="text-xs leading-5 text-gray-500 lg:col-span-2 dark:text-neutral-400">
+        分项和图片统计只在本页手动备份后显示，离开或刷新页面后不保留。
+      </p>
+    </div>
+  );
+};
+
+const WebDavSync = (styleProps: StylePreviewProps) => {
+  const { preview, formatNumbers } = styleProps;
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [manualResult, setManualResult] = useState<LocalHistoryBackupResult>();
   // ===== WebDAV 配置状态 =====
   const [config, setConfig] = useState<WebDavConfig>(defaultConfig);
   const [showPassword, setShowPassword] = useState(false);
@@ -319,7 +415,9 @@ const WebDavSync = () => {
     useState<WebDavSyncItems>(DEFAULT_WEBDAV_SYNC_ITEMS);
 
   const getSelectedItems = () => {
-    const items = DATA_ITEMS.filter((d) => selectedKeys[d.key]);
+    const items = DATA_ITEMS.filter(
+      (item) => item.key === "ignoredInteractions" || selectedKeys[item.key],
+    );
     if (items.length === 0) toast.error("请至少勾选一项要同步的数据");
     return items;
   };
@@ -338,22 +436,40 @@ const WebDavSync = () => {
     enabled: boolean;
     lastSuccessAt: number | null;
     recordCount: number;
+    fileName: string;
+    currentItems: WebDavSyncItems;
     error: string;
-  }>({ enabled: false, lastSuccessAt: null, recordCount: 0, error: "" });
+  }>({
+    enabled: false,
+    lastSuccessAt: null,
+    recordCount: 0,
+    fileName: "",
+    currentItems: DEFAULT_LOCAL_HISTORY_BACKUP_ITEMS,
+    error: "",
+  });
+  const result = manualResult?.completedAt === localBackup.lastSuccessAt ? manualResult : undefined;
   const [lastExportAt, setLastExportAt] = useState<number | null>(null);
 
   const refreshBackupStatus = useCallback(async () => {
-    const [enabled, lastSuccess, recordCount, error, exportedAt] = await Promise.all([
+    const [enabled, lastSuccess, recordCount, error, exportedAt, fileName, currentItems] = await Promise.all([
       getStorageValue<boolean>(LOCAL_HISTORY_BACKUP_ENABLED, false),
       getStorageValue<number>(LOCAL_HISTORY_BACKUP_LAST_SUCCESS_AT, 0),
       getStorageValue<number>(LOCAL_HISTORY_BACKUP_LAST_RECORD_COUNT, 0),
       getStorageValue<string>(LOCAL_HISTORY_BACKUP_LAST_ERROR, ""),
       getStorageValue<number>(BACKUP_LAST_EXPORT_AT, 0),
+      getStorageValue<string>(LOCAL_HISTORY_BACKUP_LAST_FILE_NAME, ""),
+      getStorageValue(LOCAL_HISTORY_BACKUP_ITEMS, DEFAULT_LOCAL_HISTORY_BACKUP_ITEMS),
     ]);
     setLocalBackup({
       enabled,
       lastSuccessAt: lastSuccess || null,
       recordCount,
+      fileName,
+      currentItems: {
+        ...DEFAULT_LOCAL_HISTORY_BACKUP_ITEMS,
+        ...currentItems,
+        ignoredInteractions: true,
+      },
       error: error || "",
     });
     setLastExportAt(exportedAt || null);
@@ -377,13 +493,21 @@ const WebDavSync = () => {
         DEFAULT_WEBDAV_SYNC_ITEMS,
       );
       // Merge over defaults so newly added keys get a value
-      setSelectedKeys({ ...DEFAULT_WEBDAV_SYNC_ITEMS, ...syncItems });
+      setSelectedKeys({
+        ...DEFAULT_WEBDAV_SYNC_ITEMS,
+        ...syncItems,
+        ignoredInteractions: true,
+      });
 
       const savedManualItems = await getStorageValue<WebDavSyncItems>(
         MANUAL_BACKUP_ITEMS,
         DEFAULT_WEBDAV_SYNC_ITEMS,
       );
-      setManualBackupItems({ ...DEFAULT_WEBDAV_SYNC_ITEMS, ...savedManualItems });
+      setManualBackupItems({
+        ...DEFAULT_WEBDAV_SYNC_ITEMS,
+        ...savedManualItems,
+        ignoredInteractions: true,
+      });
     };
     loadConfig();
     void refreshBackupStatus();
@@ -393,6 +517,8 @@ const WebDavSync = () => {
     const listener = (changes: Record<string, unknown>) => {
       if (
         LOCAL_HISTORY_BACKUP_LAST_SUCCESS_AT in changes ||
+        LOCAL_HISTORY_BACKUP_ITEMS in changes ||
+        LOCAL_HISTORY_BACKUP_LAST_FILE_NAME in changes ||
         LOCAL_HISTORY_BACKUP_LAST_RECORD_COUNT in changes ||
         LOCAL_HISTORY_BACKUP_LAST_ERROR in changes ||
         LOCAL_HISTORY_BACKUP_ENABLED in changes ||
@@ -693,7 +819,9 @@ const WebDavSync = () => {
   };
 
   const handleExportAll = async () => {
-    const selectedItems = DATA_ITEMS.filter((item) => manualBackupItems[item.key]);
+    const selectedItems = DATA_ITEMS.filter(
+      (item) => item.key === "ignoredInteractions" || manualBackupItems[item.key],
+    );
     if (selectedItems.length === 0) {
       toast.error("请至少选择一项要备份的数据");
       return;
@@ -701,28 +829,9 @@ const WebDavSync = () => {
 
     setIsExporting(true);
     try {
-      const data: Record<string, unknown> = {
-        exportTime: new Date().toISOString(),
-        version: "2.0",
-      };
-
-      const counts: string[] = [];
-      for (const item of selectedItems) {
-        const items = await item.getAll();
-        data[item.key] = items;
-        counts.push(`${item.label} ${items.length} 条`);
-        if (item.key === "history") {
-          const v2 = await getHistoryV2Backup();
-          data.formatVersion = 2;
-          data.historyEvents = v2.events;
-          data.historyTombstones = v2.tombstones;
-          counts[counts.length - 1] =
-            `历史记录 ${items.length} 个内容 / ${v2.events.length} 次观看`;
-        }
-      }
-
-      const json = JSON.stringify(data, null, 2);
-      const blob = new Blob([json], { type: "application/json;charset=utf-8" });
+      const historyBackup = manualBackupItems.history ? await getHistoryV2Backup() : undefined;
+      const backup = await buildHistoryBackupJson(manualBackupItems, historyBackup);
+      const blob = new Blob([backup.json], { type: "application/json;charset=utf-8" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -737,7 +846,7 @@ const WebDavSync = () => {
         console.error("记录完整数据导出时间失败:", error);
       }
 
-      toast.success(`导出成功：${counts.join("，")}`);
+      toast.success(`导出成功：${backup.summary}`);
     } catch (error) {
       console.error("导出数据失败:", error);
       toast.error("导出失败，请重试");
@@ -771,11 +880,14 @@ const WebDavSync = () => {
             // 导入前先算清楚会发生什么。原先是黑盒：点完只知道一个数字，
             // 一次误操作可能覆盖掉本地更新的数据。
             if (!Array.isArray(data) && data && typeof data === "object") {
-              const [localIds, historyCount] = await Promise.all([
+              const payload = data as Record<string, unknown>;
+              const [localIds, historyLocalIds] = await Promise.all([
                 getBackupLocalIds(),
-                getTotalHistoryCount(),
+                Array.isArray(payload.history) || Array.isArray(payload.historyEvents)
+                  ? getBackupHistoryIds()
+                  : undefined,
               ]);
-              const rows = buildBackupPreview(data as Record<string, unknown>, localIds, historyCount);
+              const rows = buildBackupPreview(payload, localIds, historyLocalIds?.size, historyLocalIds);
               const confirmed = window.confirm(
                 `即将导入以下数据：\n\n${formatBackupPreview(rows)}\n\n确定继续吗？`,
               );
@@ -785,137 +897,16 @@ const WebDavSync = () => {
               }
             }
 
-            let totalMerged = 0;
-            let totalSkipped = 0;
-
-            // 智能识别格式：支持任意数据项组合和旧版单独数组格式
-            const deletedHistoryIds = await getDeletedHistoryIds();
-            if (Array.isArray(data)) {
-              // 兼容旧版单独数组格式（历史记录或音乐）
-              if (data.length > 0 && "view_at" in data[0]) {
-                const result = await smartMergeHistory(data as HistoryItem[], deletedHistoryIds);
-                totalMerged = result.merged;
-                totalSkipped = result.skipped;
-              } else if (data.length > 0 && "bvid" in data[0] && "added_at" in data[0]) {
-                const result = await smartMergeLikedMusic(data as LikedMusic[]);
-                totalMerged = result.merged;
-                totalSkipped = result.skipped;
-              } else {
-                toast.error("无法识别的数据格式");
-                setIsImporting(false);
-                return;
-              }
-            } else {
-              let recognized = false;
-              const isStandaloneHistoryV2 =
-                data.schemaVersion === 2 &&
-                Array.isArray(data.events) &&
-                Array.isArray(data.tombstones);
-
-              if (isStandaloneHistoryV2) {
-                const result = await mergeHistoryV2Backup(data as HistoryV2Backup);
-                totalMerged += result.merged;
-                totalSkipped += result.skipped;
-                recognized = true;
-              }
-              if (Array.isArray(data.historyEvents)) {
-                const result = await mergeHistoryV2Backup({
-                  schemaVersion: 2,
-                  events: data.historyEvents,
-                  tombstones: Array.isArray(data.historyTombstones) ? data.historyTombstones : [],
-                  updatedAt: Date.now(),
-                });
-                totalMerged += result.merged;
-                totalSkipped += result.skipped;
-                recognized = true;
-              }
-              if (Array.isArray(data.history)) {
-                const result = await smartMergeHistory(data.history, deletedHistoryIds);
-                totalMerged += result.merged;
-                totalSkipped += result.skipped;
-                recognized = true;
-              }
-              if (Array.isArray(data.likedMusic)) {
-                const result = await smartMergeLikedMusic(data.likedMusic);
-                totalMerged += result.merged;
-                totalSkipped += result.skipped;
-                recognized = true;
-              }
-              if (Array.isArray(data.favFolders)) {
-                await importFavFolders(data.favFolders);
-                totalMerged += data.favFolders.length;
-                recognized = true;
-              }
-              if (Array.isArray(data.favResources)) {
-                const result = await smartMergeFavResources(data.favResources);
-                totalMerged += result.merged;
-                totalSkipped += result.skipped;
-                recognized = true;
-              }
-              if (Array.isArray(data.subscribedCollections)) {
-                await importSubscribedCollections(data.subscribedCollections);
-                totalMerged += data.subscribedCollections.length;
-                recognized = true;
-              }
-              if (Array.isArray(data.subscribedCollectionResources)) {
-                const result = await smartMergeSubscribedCollectionResources(
-                  data.subscribedCollectionResources,
-                );
-                totalMerged += result.merged;
-                totalSkipped += result.skipped;
-                recognized = true;
-              }
-              if (Array.isArray(data.collectionArchives)) {
-                const result = await importCollectionArchives(data.collectionArchives);
-                totalMerged += result.merged;
-                totalSkipped += result.skipped;
-                recognized = true;
-              }
-              if (Array.isArray(data.following)) {
-                const result = await smartMergeFollowing(data.following);
-                totalMerged += result.merged;
-                totalSkipped += result.skipped;
-                recognized = true;
-              }
-              if (Array.isArray(data.formerNames)) {
-                const result = await importFormerNames(data.formerNames);
-                totalMerged += result.merged;
-                totalSkipped += result.skipped;
-                recognized = true;
-              }
-              if (Array.isArray(data.followingEvents)) {
-                const result = await smartMergeFollowingEvents(data.followingEvents);
-                totalMerged += result.merged;
-                totalSkipped += result.skipped;
-                recognized = true;
-              }
-              if (Array.isArray(data.vanishedFavResources)) {
-                const result = await smartMergeVanishedFavResources(data.vanishedFavResources);
-                totalMerged += result.merged;
-                totalSkipped += result.skipped;
-                recognized = true;
-              }
-              if (Array.isArray(data.interactions)) {
-                const result = await smartMergeInteractions(data.interactions);
-                totalMerged += result.merged;
-                totalSkipped += result.skipped;
-                recognized = true;
-              }
-              if (Array.isArray(data.vanishArchive)) {
-                const result = await smartMergeVanishArchive(data.vanishArchive);
-                totalMerged += result.merged;
-                totalSkipped += result.skipped;
-                recognized = true;
-              }
-
-              if (!recognized) {
-                toast.error("无法识别的文件格式");
-                setIsImporting(false);
-                return;
-              }
+            const result = await restoreBackupPayload(data);
+            if (!result.recognized) {
+              toast.error(Array.isArray(data) ? "无法识别的数据格式" : "无法识别的文件格式");
+              setIsImporting(false);
+              return;
             }
 
-            toast.success(`导入完成！合并 ${totalMerged} 条，跳过 ${totalSkipped} 条（本地更新）`);
+            toast.success(
+              `导入完成！合并 ${result.merged} 条，跳过 ${result.skipped} 条（本地更新）`,
+            );
           } catch (parseError) {
             console.error("解析导入文件失败:", parseError);
             toast.error("导入失败，文件内容格式错误");
@@ -1018,11 +1009,12 @@ const WebDavSync = () => {
     <main className="ui-glass-scope min-h-screen bg-gray-50/70 text-gray-900 dark:bg-[#0a0a0a] dark:text-neutral-100">
       <div className="mx-auto max-w-7xl px-4 py-8 pb-20 sm:px-6">
         <header className="mb-8">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <DatabaseBackup className="h-7 w-7 text-pink-600 dark:text-pink-400" />
             <h1 className="text-2xl font-bold tracking-tight text-gray-950 dark:text-white">
               数据备份
             </h1>
+            <StylePreviewSwitch {...styleProps} />
           </div>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-gray-600 dark:text-neutral-400">
             将历史记录安全地保存到本地目录、WebDAV 或 JSON 文件，并在需要时恢复。
@@ -1036,13 +1028,26 @@ const WebDavSync = () => {
             {
               key: "local",
               title: "本地目录",
-              detail: localBackup.enabled
+              detail: preview && localBackup.lastSuccessAt
+                ? `上次成功 ${new Date(localBackup.lastSuccessAt).toLocaleString()}`
+                : localBackup.enabled
                 ? localBackup.lastSuccessAt
                   ? `上次成功 ${new Date(localBackup.lastSuccessAt).toLocaleString()}`
                   : "已启用，尚未成功备份"
                 : "未启用自动备份",
-              sub:
-                localBackup.recordCount > 0
+              sub: preview && localBackup.lastSuccessAt ? (
+                <span className={formatNumbers ? "preview-counts" : ""}>
+                  {result?.itemCounts && result.itemCounts.history === undefined ? (
+                    "本次未包含历史记录"
+                  ) : localBackup.recordCount > 0 || result?.itemCounts?.history === 0 ? (
+                    <>
+                      上次备份历史时写入{" "}
+                      <span>{formatPreviewCount(localBackup.recordCount, formatNumbers)}</span> 条观看记录
+                    </>
+                  ) : "观看记录数量未记录"}
+                  {!localBackup.enabled && " · 自动备份未开启"}
+                </span>
+              ) : !preview && localBackup.recordCount > 0
                   ? `上次写入 ${localBackup.recordCount} 条记录`
                   : undefined,
               warn: localBackup.error || undefined,
@@ -1083,8 +1088,28 @@ const WebDavSync = () => {
                   {card.warn}
                 </p>
               ) : null}
+              {preview && card.key === "local" && localBackup.lastSuccessAt && (
+                <button
+                  type="button"
+                  aria-expanded={detailsOpen}
+                  aria-controls={detailsOpen ? "local-backup-details" : undefined}
+                  onClick={() => setDetailsOpen((open) => !open)}
+                  className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-pink-700 hover:underline dark:text-pink-300"
+                >
+                  {detailsOpen ? "收起备份明细" : "查看备份明细"}
+                  <ChevronDown className={`h-3.5 w-3.5 ${detailsOpen ? "rotate-180" : ""}`} aria-hidden="true" />
+                </button>
+              )}
             </div>
           ))}
+          {preview && detailsOpen && localBackup.lastSuccessAt && (
+            <LocalBackupDetails
+              result={result}
+              fileName={localBackup.fileName}
+              currentItems={localBackup.currentItems}
+              formatNumbers={formatNumbers}
+            />
+          )}
         </section>
 
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
@@ -1103,7 +1128,7 @@ const WebDavSync = () => {
               </div>
 
               <div data-tour="backup-local">
-                <LocalHistoryBackupPanel />
+                <LocalHistoryBackupPanel preview={preview} onBackupComplete={setManualResult} />
               </div>
             </section>
             <section className="space-y-3" aria-labelledby="json-heading">
@@ -1130,7 +1155,7 @@ const WebDavSync = () => {
                   <div>
                     <h3 className="font-semibold text-gray-950 dark:text-neutral-100">JSON 文件</h3>
                     <p className="mt-1 text-sm text-gray-600 dark:text-neutral-400">
-                      下载到设备保存，或从已有文件恢复。
+                      新备份采用 V3 格式，仍可导入 V1、V2 备份。如需回退扩展版本，请另存一份旧备份。
                     </p>
                   </div>
                 </div>
@@ -1147,10 +1172,11 @@ const WebDavSync = () => {
                       }))}
                       value={manualBackupItems}
                       onChange={(next) => {
-                        setManualBackupItems(next);
-                        void setStorageValue(MANUAL_BACKUP_ITEMS, next);
+                        const updated = { ...next, ignoredInteractions: true };
+                        setManualBackupItems(updated);
+                        void setStorageValue(MANUAL_BACKUP_ITEMS, updated);
                       }}
-                      scopeHint="只影响这里下载的 JSON 备份文件，不影响本地目录与 WebDAV。归档图片不在其中——它们只随本地目录备份写进 images/ 目录。"
+                      scopeHint="只影响这里下载的 JSON 备份文件，不影响本地目录与 WebDAV。互动忽略名单始终包含；归档图片不在其中，只随本地目录备份写进 images/ 目录。"
                     />
                   </div>
 
@@ -1546,10 +1572,11 @@ const WebDavSync = () => {
                       }))}
                       value={selectedKeys}
                       onChange={(next) => {
-                        setSelectedKeys(next);
-                        void setStorageValue(WEBDAV_SYNC_ITEMS, next);
+                        const updated = { ...next, ignoredInteractions: true };
+                        setSelectedKeys(updated);
+                        void setStorageValue(WEBDAV_SYNC_ITEMS, updated);
                       }}
-                      scopeHint="自动同步与手动同步共用这份选择，改动会同时生效。归档图片不在备份内容里——它们只随本地目录备份写进 images/ 目录。"
+                      scopeHint="自动同步与手动同步共用这份选择，改动会同时生效。互动忽略名单始终包含；归档图片不在备份内容里，只随本地目录备份写进 images/ 目录。"
                     />
                   </div>
 

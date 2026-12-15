@@ -55,6 +55,11 @@ import { checkStorageHealth, formatStorageSize, StorageHealthReport } from "../u
 import { buildStorageBreakdown, type StorageBreakdown } from "../utils/storageBreakdown";
 import { StorageBreakdownModal } from "../components/StorageBreakdownModal";
 import { Checkbox } from "../components/Checkbox";
+import {
+  formatPreviewCount,
+  StylePreviewSwitch,
+  type StylePreviewProps,
+} from "../components/StylePreviewSwitch";
 
 /**
  * 历史记录同步间隔预设。
@@ -171,7 +176,8 @@ const formatNextSync = (
   })}`;
 };
 
-const Settings = () => {
+const Settings = (styleProps: StylePreviewProps) => {
+  const { preview, formatNumbers } = styleProps;
   const [dangerAction, setDangerAction] = useState<DangerAction | null>(null);
   const [dangerConfirmText, setDangerConfirmText] = useState("");
   const [syncBusy, setSyncBusy] = useState<Record<SettingsSyncKey, boolean>>({
@@ -730,7 +736,10 @@ const Settings = () => {
   return (
     <div className="ui-glass-scope p-6 pb-20 min-h-screen bg-gray-50/30 dark:bg-[#0a0a0a] text-gray-900 dark:text-neutral-100 max-w-6xl mx-auto">
       <div className="mb-6">
-        <h1 className="text-xl font-bold text-gray-900 dark:text-neutral-100">设置</h1>
+        <div className="flex flex-wrap items-center gap-3">
+          <h1 className="text-xl font-bold text-gray-900 dark:text-neutral-100">设置</h1>
+          <StylePreviewSwitch {...styleProps} />
+        </div>
         <p className="mt-1 text-sm text-gray-500 dark:text-neutral-400">
           数据、同步与界面偏好。改动会立即生效，不需要保存。
         </p>
@@ -800,7 +809,8 @@ const Settings = () => {
                   <div className="flex items-center justify-between">
                     <span className="text-gray-500 dark:text-neutral-400">历史记录</span>
                     <span className="font-medium text-gray-700 dark:text-neutral-200">
-                      {historyCounts.content} 个内容 · {historyCounts.visit} 条观看记录
+                      {formatPreviewCount(historyCounts.content, formatNumbers)} 个内容 ·{" "}
+                      {formatPreviewCount(historyCounts.visit, formatNumbers)} 条观看记录
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
@@ -1087,14 +1097,16 @@ const Settings = () => {
               </div>
             ) : null}
 
-            <div className="mt-4 grid grid-cols-2 gap-2 rounded-lg bg-white/70 px-3 py-2 text-xs dark:bg-neutral-950/50">
-              <span className="text-gray-500 dark:text-neutral-400">
-                上次：{formatSyncTime(lastSyncMap.history)}
-              </span>
-              <span className="text-right text-gray-500 dark:text-neutral-400">
-                下次：{formatNextSync(lastSyncMap.history, Number(syncInterval))}
-              </span>
-            </div>
+            {!preview && (
+              <div className="mt-4 grid grid-cols-2 gap-2 rounded-lg bg-white/70 px-3 py-2 text-xs dark:bg-neutral-950/50">
+                <span className="text-gray-500 dark:text-neutral-400">
+                  上次：{formatSyncTime(lastSyncMap.history)}
+                </span>
+                <span className="text-right text-gray-500 dark:text-neutral-400">
+                  下次：{formatNextSync(lastSyncMap.history, Number(syncInterval))}
+                </span>
+              </div>
+            )}
             <p className="mt-3 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">
               间隔越短，重复观看越不容易漏记，但请求 B站 也越频繁。后台每分钟检查一次，到点才抓取。
             </p>
@@ -1147,10 +1159,12 @@ const Settings = () => {
                   ))}
                 </div>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-neutral-400">
-                  <span>
-                    上次：{formatSyncTime(lastSyncMap.following)} · 下次：
-                    {formatNextSync(lastSyncMap.following, followingIntervalMinutes, followingAutoSync)}
-                  </span>
+                  {!preview && (
+                    <span>
+                      上次：{formatSyncTime(lastSyncMap.following)} · 下次：
+                      {formatNextSync(lastSyncMap.following, followingIntervalMinutes, followingAutoSync)}
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => void runManualSync("following")}
@@ -1203,10 +1217,12 @@ const Settings = () => {
                   ))}
                 </div>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-neutral-400">
-                  <span>
-                    上次：{formatSyncTime(lastSyncMap.favorites)} · 下次：
-                    {formatNextSync(lastSyncMap.favorites, favIntervalMinutes, favAutoSync)}
-                  </span>
+                  {!preview && (
+                    <span>
+                      上次：{formatSyncTime(lastSyncMap.favorites)} · 下次：
+                      {formatNextSync(lastSyncMap.favorites, favIntervalMinutes, favAutoSync)}
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => void runManualSync("favorites")}
@@ -1259,10 +1275,12 @@ const Settings = () => {
                   ))}
                 </div>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 dark:text-neutral-400">
-                  <span>
-                    上次：{formatSyncTime(lastSyncMap.interactions)} · 下次：
-                    {formatNextSync(lastSyncMap.interactions, interactionIntervalMinutes, interactionAutoSync)}
-                  </span>
+                  {!preview && (
+                    <span>
+                      上次：{formatSyncTime(lastSyncMap.interactions)} · 下次：
+                      {formatNextSync(lastSyncMap.interactions, interactionIntervalMinutes, interactionAutoSync)}
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => void runManualSync("interactions")}

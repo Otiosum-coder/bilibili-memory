@@ -1,3 +1,5 @@
+import type { BackupItemKey } from "../constants";
+
 export interface HistoryItem {
   bvid: string;
   title: string;
@@ -52,6 +54,12 @@ export interface HistoryV2Backup {
   tombstones: HistoryTombstone[];
   updatedAt: number;
 }
+
+export type HistoryUploadMarker = [
+  id: number,
+  viewAt: number,
+  business: HistoryItem["business"],
+];
 
 export interface LikedMusic {
   bvid: string;
@@ -176,12 +184,21 @@ export interface LocalHistoryBackupRequest {
   allowEmpty?: boolean;
 }
 
+export interface AssetBackupResult {
+  total: number;
+  written: number;
+  skipped: number;
+  failed: number;
+}
+
 export interface LocalHistoryBackupResult {
   success: boolean;
   fileName?: string;
   recordCount?: number;
   contentCount?: number;
   eventCount?: number;
+  itemCounts?: Partial<Record<BackupItemKey, number>>;
+  images?: AssetBackupResult | null;
   summary?: string;
   completedAt?: number;
   cleanupWarning?: string;

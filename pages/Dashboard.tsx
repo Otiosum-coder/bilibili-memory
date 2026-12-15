@@ -2,6 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
 import { FileText, LayoutDashboard, LogIn, RefreshCw, X } from "lucide-react";
+import { DashboardSyncOverview } from "../components/DashboardSyncOverview";
+import {
+  formatPreviewCount,
+  StylePreviewSwitch,
+  type StylePreviewProps,
+} from "../components/StylePreviewSwitch";
 import {
   FOLLOWING_LAST_SYNC,
   HISTORY_LAST_SYNC,
@@ -89,6 +95,7 @@ import {
   type DurationBucket,
   type HistoryReport,
   type MonthlyViewPoint,
+  type PeakHourWindow,
   type ReportKind,
 } from "../utils/historyStats";
 import {
@@ -143,6 +150,7 @@ const KPI_ROUTES: Record<string, string> = {
   followingCount: "/following",
   vanishedCount: "/vanished",
 };
+
 
 const RANGES = [
   { days: 7, label: "近 7 天" },
@@ -1427,14 +1435,26 @@ const buildAxisTicks = (peak: number): { max: number; ticks: number[] } => {
  * - 横轴每 3 小时一个 `H:00`（`buildHourAxisLabels()` 为其余小时留空串占位，刻度与柱子仍然对齐）；
  * - 柱子按时间段上色，扫一眼就能看出作息。
  */
-const HourSlotChart = ({ values, labels }: { values: number[]; labels: string[] }) => {
-  const { max, ticks } = buildAxisTicks(Math.max(1, ...values));
+const HourSlotChart = ({
+  values,
+  labels,
+  highlight,
+}: {
+  values: number[];
+  labels: string[];
+  highlight?: PeakHourWindow | null;
+}) => {
+  const preview = highlight !== undefined;
+  const { max, ticks } = buildAxisTicks(Math.max(preview ? 3 : 1, ...values));
+  const plotHeight = preview ? "h-[188px]" : "h-[132px]";
 
   return (
     <div className="mt-3">
       <div className="flex gap-2">
         {/* Y 轴刻度：从上到下与网格线一一对应 */}
-        <div className="flex h-[132px] w-9 shrink-0 flex-col justify-between text-right text-[10px] leading-none tabular-nums text-gray-400 dark:text-neutral-500">
+        <div
+          className={`flex ${plotHeight} w-9 shrink-0 flex-col justify-between text-right text-[10px] leading-none tabular-nums text-gray-400 dark:text-neutral-500`}
+        >
           {ticks
             .slice()
             .reverse()
@@ -1454,7 +1474,7 @@ const HourSlotChart = ({ values, labels }: { values: number[]; labels: string[] 
             ))}
           </div>
           {/* 柱子 */}
-          <div className="relative flex h-[132px] items-end gap-[2px]">
+          <div className={`relative flex ${plotHeight} items-end gap-[2px]`}>
             {values.map((value, hour) => (
               <div
                 key={hour}
@@ -1465,7 +1485,11 @@ const HourSlotChart = ({ values, labels }: { values: number[]; labels: string[] 
                   className="w-full rounded-t"
                   style={{
                     height: `${Math.max(value > 0 ? 2 : 0, Math.round((value / max) * 100))}%`,
-                    background: hourBarBackground(hour),
+                    background: !preview
+                      ? hourBarBackground(hour)
+                      : highlight && hour >= highlight.startHour && hour < highlight.endHour
+                        ? "var(--peak-bar)"
+                        : "var(--hour-bar)",
                   }}
                 />
               </div>
@@ -1579,7 +1603,7 @@ const Panel = ({
   <section
     className={`ui-panel rounded-xl border border-gray-100 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 ${className}`}
   >
-    <div className="mb-3 flex items-center justify-between gap-3">
+    <div className="ui-panel-heading mb-3 flex items-center justify-between gap-3">
       <h2 className="text-base font-semibold text-gray-900 dark:text-neutral-100">{title}</h2>
       <div className="flex shrink-0 items-center gap-3">
         {hint ? <span className="text-xs text-gray-400 dark:text-neutral-500">{hint}</span> : null}
@@ -1653,7 +1677,9 @@ const StatValue = ({ value }: { value: string }) => {
   );
 };
 
-export const Dashboard = () => {
+export const Dashboard = (styleProps: StylePreviewProps) => {
+  const { preview, formatNumbers } = styleProps;
+  const count = (value: number) => formatPreviewCount(value, formatNumbers);
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [viewLoading, setViewLoading] = useState(true);
@@ -2395,7 +2421,7 @@ export const Dashboard = () => {
     : "";
 
   return (
-    <div className="ui-glass-scope h-screen overflow-y-auto">
+    <div className={`ui-glass-scope h-screen overflow-y-auto ${preview ? "dashboard-preview" : ""}`}>
       <div className="mx-auto max-w-[1500px] px-6 py-5 lg:px-10">
         {biliLoggedIn === false && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
@@ -2432,16 +2458,25 @@ export const Dashboard = () => {
         )}
         <div
           data-tour="dashboard-overview"
-          className="ui-glass-card ui-glass-header mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm md:flex-row md:items-center dark:border-neutral-800 dark:bg-neutral-900"
+          className={`ui-glass-card ui-glass-header mb-6 flex rounded-xl border border-gray-100 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 ${
+            preview ? "flex-wrap items-center gap-3" : "flex-col justify-between gap-4 md:flex-row md:items-center"
+          }`}
         >
-          <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
-            <LayoutDashboard className="h-5 w-5 text-pink-500" />
-            总览
-          </h1>
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
-              {lastSyncAt ? `上次同步 ${formatDateTime(lastSyncAt)}` : "尚未同步过"}
-            </span>
+          <div className={`flex flex-wrap items-center gap-3 ${preview ? "mr-auto" : ""}`}>
+            <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
+              <LayoutDashboard className="h-5 w-5 text-pink-500" />
+              总览
+            </h1>
+            <StylePreviewSwitch {...styleProps} />
+          </div>
+          <div className={preview ? "contents" : "flex flex-wrap items-center gap-3"}>
+            {preview ? (
+              <DashboardSyncOverview loggedIn={biliLoggedIn} folderCount={loading ? null : metrics.folderCount} />
+            ) : (
+              <span className="rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
+                {lastSyncAt ? `上次同步 ${formatDateTime(lastSyncAt)}` : "尚未同步过"}
+              </span>
+            )}
             <button
               type="button"
               onClick={handleSync}
@@ -2449,7 +2484,7 @@ export const Dashboard = () => {
               className="inline-flex items-center gap-1.5 rounded-full bg-pink-500 px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-pink-600 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-              {syncing ? "同步中…" : "立即同步"}
+              {syncing ? "同步中…" : preview ? "同步关注列表" : "立即同步"}
             </button>
           </div>
         </div>
@@ -2514,9 +2549,9 @@ export const Dashboard = () => {
                     <div className="pointer-events-none flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="text-xs text-gray-500 dark:text-neutral-400">{metric.label}</p>
-                        <div className="mt-1 flex items-baseline gap-1.5">
+                        <div className={`mt-1 flex items-baseline gap-1.5 ${formatNumbers ? "flex-wrap" : ""}`}>
                           <p className="text-xl font-semibold tabular-nums text-gray-900 dark:text-neutral-100">
-                            {metric.value}
+                            {count(metric.value)}
                           </p>
                           {delta !== null ? (
                             <span
@@ -2526,7 +2561,7 @@ export const Dashboard = () => {
                                   : "bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400"
                               }`}
                             >
-                              {delta > 0 ? `+${delta}` : delta}
+                              {delta > 0 ? `+${count(delta)}` : count(delta)}
                             </span>
                           ) : null}
                         </div>
@@ -2569,7 +2604,7 @@ export const Dashboard = () => {
                   <div key={item.label}>
                     <p className="text-xs text-gray-500 dark:text-neutral-400">{item.label}</p>
                     <p className="mt-0.5 text-lg font-semibold tabular-nums text-gray-900 dark:text-neutral-100">
-                      {item.value}
+                      {count(item.value)}
                     </p>
                   </div>
                 ))}
@@ -2591,6 +2626,7 @@ export const Dashboard = () => {
                   <button
                     key={option.days}
                     type="button"
+                    aria-pressed={viewWindowDays === option.days}
                     onClick={() => {
                       setViewWindowDays(option.days);
                       setTrendChart((current) => getTrendChartForRange(option.days, current));
@@ -2626,11 +2662,14 @@ export const Dashboard = () => {
 
               <p
                 className={`${TREND_SUMMARY_HEIGHT} mb-2 text-xs text-gray-400
-                  dark:text-neutral-500`}
+                  dark:text-neutral-500 ${formatNumbers ? "preview-counts" : ""}`}
               >
-                窗口内：活跃 {windowSummary.activeDays} 天 · 视频 {windowSummary.uniqueContents} 个 ·
-                完整播放 {windowSummary.completedPlays} 次 · 单日最高{" "}
-                {peakDay ? `${formatDayLabel(peakDay.day)} · ${peakDay.uniqueContents} 个视频` : "—"}
+                窗口内：活跃 <span>{count(windowSummary.activeDays)}</span> 天 · 视频{" "}
+                <span>{count(windowSummary.uniqueContents)}</span> 个 · 完整播放{" "}
+                <span>{count(windowSummary.completedPlays)}</span> 次 · 单日最高{" "}
+                {peakDay ? (
+                  <>{formatDayLabel(peakDay.day)} · <span>{count(peakDay.uniqueContents)}</span> 个视频</>
+                ) : "—"}
                 {chartSeries.length > 0 && chartSeries.length < dailySeries.length
                   ? ` · 图表从 ${formatDayLabel(chartSeries[0].day)} 开始`
                   : ""}
@@ -2660,7 +2699,7 @@ export const Dashboard = () => {
 
               {/* 「最爱时段」不再单独占一张卡片：它就是这张分布图上的最高点，
                   并成一行显示（右对齐的小结），整块图才能占满整行、24 根柱子全部显示出来。 */}
-              <div className="mt-4 rounded-xl border border-gray-100 p-4 dark:border-neutral-800">
+              <div className={preview ? "preview-hours" : "mt-4 rounded-xl border border-gray-100 p-4 dark:border-neutral-800"}>
                 <div
                   className={`${HOUR_HEADER_HEIGHT} flex flex-wrap items-baseline
                     justify-between gap-2`}
@@ -2668,7 +2707,7 @@ export const Dashboard = () => {
                   {/* 用不同视频数：按记录会被长视频带偏。
                       不再画"星期分布"——周几看得多对回顾没有指导意义，"几点看得多"才有。 */}
                   <p className="flex items-center gap-1.5 text-sm font-medium text-gray-700 dark:text-neutral-200">
-                    时段分布（个视频）
+                    {preview ? "时段分布" : "时段分布（个视频）"}
                     <InfoTip label="时段分布口径">
                       按每个视频在所选窗口内第一次被看到的时间归入小时；同一视频多次观看只算一次，
                       直播与文章不计入。
@@ -2677,15 +2716,23 @@ export const Dashboard = () => {
                       近 {viewWindowDays} 天
                     </span>
                   </p>
-                  <p className="text-xs text-gray-500 dark:text-neutral-400">
+                  <p className="hour-peak text-xs text-gray-500 dark:text-neutral-400">
                     最爱时段{" "}
                     <span className="font-semibold text-gray-900 dark:text-neutral-100">
                       {formatHourWindow(peakHour)}
                     </span>
-                    {peakHour ? ` · 窗口内共 ${peakHour.views} 个视频` : " · 窗口内还没有记录"}
+                    {peakHour
+                      ? preview
+                        ? ` · ${count(peakHour.views)} 个视频`
+                        : ` · 窗口内共 ${peakHour.views} 个视频`
+                      : " · 窗口内还没有记录"}
                   </p>
                 </div>
-                <HourSlotChart values={hourSlots} labels={hourAxisLabels} />
+                <HourSlotChart
+                  values={hourSlots}
+                  labels={hourAxisLabels}
+                  highlight={preview ? peakHour : undefined}
+                />
               </div>
 
               <div className="mt-4 grid gap-4 lg:grid-cols-2 lg:items-start">
@@ -3049,24 +3096,20 @@ export const Dashboard = () => {
                   {(
                     [
                       {
-                        label: "首次基线",
+                        label: preview ? "关注列表基线" : "首次基线",
                         value: hasBaseline ? "已建立" : "未建立",
                       },
-                      {
-                        label: "上次同步",
-                        value: formatDateTime(lastSyncAt ?? undefined),
-                      },
-                      {
-                        label: "同步间隔",
-                        value:
-                          intervalMinutes >= 60
-                            ? `${Math.round(intervalMinutes / 60)} 小时`
-                            : `${intervalMinutes} 分钟`,
-                      },
-                      {
-                        label: "下次同步",
-                        value: formatDateTime(nextRunAt ?? undefined),
-                      },
+                      ...(preview ? [] : [
+                        { label: "上次同步", value: formatDateTime(lastSyncAt ?? undefined) },
+                        {
+                          label: "同步间隔",
+                          value:
+                            intervalMinutes >= 60
+                              ? `${Math.round(intervalMinutes / 60)} 小时`
+                              : `${intervalMinutes} 分钟`,
+                        },
+                        { label: "下次同步", value: formatDateTime(nextRunAt ?? undefined) },
+                      ]),
                       {
                         label: "头像缓存（历史）",
                         value: `${avatarAssetCount} 张`,
@@ -3147,7 +3190,7 @@ export const Dashboard = () => {
                 </div>
                 {progress?.lastError ? (
                   <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-600 dark:bg-amber-500/10 dark:text-amber-400">
-                    上次同步出错：{progress.lastError}
+                    {preview ? "上次关注列表同步出错" : "上次同步出错"}：{progress.lastError}
                   </p>
                 ) : null}
               </Panel>

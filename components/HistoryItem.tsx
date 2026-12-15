@@ -1,6 +1,6 @@
 import { HistoryDisplayMode, HistoryEvent, HistoryListItem } from "../utils/types";
 import { formatDuration, getContentUrl, getTypeTag } from "../utils/common";
-import { LoaderCircle, Trash2 } from "lucide-react";
+import { ImageOff, LoaderCircle, Trash2 } from "lucide-react";
 import { checkIsFavorited, deleteHistoryContent, deleteHistoryEvent } from "../utils/db";
 import React, { useState, useEffect } from "react";
 import { toast } from "react-hot-toast";
@@ -8,6 +8,8 @@ import { toast } from "react-hot-toast";
 interface HistoryItemProps {
   item: HistoryListItem;
   displayMode: HistoryDisplayMode;
+  grouped?: boolean;
+  preview?: boolean;
   onDelete?: () => void | Promise<void>;
 }
 
@@ -20,9 +22,42 @@ const historyDateFormatter = new Intl.DateTimeFormat("zh-CN", {
   hourCycle: "h23",
 });
 
+const historyTimeFormatter = new Intl.DateTimeFormat("zh-CN", {
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
 
+const HistoryCover = ({ cover, preview }: { cover: string; preview: boolean }) => {
+  const [source, setSource] = useState(cover ? `${cover}@760w_428h_1c.avif` : "");
+  if (!source) {
+    return preview ? (
+      <span className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-slate-50 text-slate-600 dark:bg-neutral-800 dark:text-neutral-300">
+        <ImageOff className="h-7 w-7 opacity-70" aria-hidden="true" />
+        <span className="text-xs font-medium">封面暂不可用</span>
+      </span>
+    ) : null;
+  }
 
-export const HistoryItem: React.FC<HistoryItemProps> = ({ item, displayMode, onDelete }) => {
+  return (
+    <img
+      src={source}
+      alt=""
+      loading="lazy"
+      decoding="async"
+      className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.02] motion-reduce:transition-none"
+      onError={() => setSource(source === cover ? "" : cover)}
+    />
+  );
+};
+
+export const HistoryItem: React.FC<HistoryItemProps> = ({
+  item,
+  displayMode,
+  grouped = false,
+  preview = false,
+  onDelete,
+}) => {
   const [isFav, setIsFav] = useState(item.is_fav === true);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -73,7 +108,11 @@ export const HistoryItem: React.FC<HistoryItemProps> = ({ item, displayMode, onD
   const deleteLabel = displayMode === "visit" ? "删除本次本地观看记录" : "删除该内容的全部记录";
   const viewDate = new Date(item.view_at * 1000);
   const hasValidViewDate = !Number.isNaN(viewDate.getTime());
-  const formattedViewAt = hasValidViewDate ? historyDateFormatter.format(viewDate) : "时间未知";
+  const formattedViewAt = !hasValidViewDate
+    ? "时间未知"
+    : grouped
+      ? historyTimeFormatter.format(viewDate)
+      : historyDateFormatter.format(viewDate);
 
   return (
     <article
@@ -91,22 +130,7 @@ export const HistoryItem: React.FC<HistoryItemProps> = ({ item, displayMode, onD
         className="relative block aspect-video overflow-hidden bg-gray-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-pink-500 dark:bg-neutral-800"
         aria-label={`打开：${item.title || "未命名内容"}`}
       >
-        <img
-          src={`${item.cover}@760w_428h_1c.avif`}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.02] motion-reduce:transition-none"
-          onError={(event) => {
-            const image = event.currentTarget;
-            if (image.dataset.fallbackApplied) {
-              image.style.display = "none";
-              return;
-            }
-            image.dataset.fallbackApplied = "true";
-            image.src = item.cover;
-          }}
-        />
+        <HistoryCover key={item.cover} cover={item.cover} preview={preview} />
 
         {item.progress !== -1 && (item.progress ?? 0) > 0 && (item.duration ?? 0) > 0 && (
           <div className="absolute inset-x-0 bottom-0 h-1 bg-black/35">
@@ -191,6 +215,7 @@ export const HistoryItem: React.FC<HistoryItemProps> = ({ item, displayMode, onD
           <time
             className="shrink-0 whitespace-nowrap tabular-nums"
             dateTime={hasValidViewDate ? viewDate.toISOString() : undefined}
+            aria-label={grouped && hasValidViewDate ? historyDateFormatter.format(viewDate) : undefined}
             title={hasValidViewDate ? viewDate.toLocaleString() : "时间信息不可用"}
           >
             {formattedViewAt}

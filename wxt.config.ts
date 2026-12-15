@@ -6,9 +6,11 @@ import { defineConfig } from "wxt";
 // 只在开发/普通构建里保留 key，保证本地自用扩展 ID 恒定（baadkghamjpcngkgcjfhjoniflnakple）。
 const IS_STORE_PACKAGE =
   process.argv.includes("zip") || process.env.npm_lifecycle_event === "zip";
+const IS_STYLE_PREVIEW = process.env.BILIBILI_MEMORY_STYLE_PREVIEW === "1";
 
 // See https://wxt.dev/api/config.html
 export default defineConfig({
+  outDir: IS_STYLE_PREVIEW ? ".output-style-preview" : ".output",
   modules: ["@wxt-dev/module-react"],
   manifest: ({ browser }) => ({
     // 写死公钥后，未打包扩展的 ID 恒定，与路径、机器无关（数据不会"看似丢失"）。

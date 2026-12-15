@@ -36,21 +36,22 @@ import {
 } from "./db";
 import { assetFileName } from "./assetArchive";
 import { mergeArchiveWithLegacy } from "./vanishArchive";
+import { buildHistoryBackupV3Fields } from "./historyBackupV3";
 import { getLocalBackupDirectoryHandle } from "./localBackupHandle";
 import { getStorageValue, setStorageValues } from "./storage";
-import { LocalHistoryBackupErrorCode, LocalHistoryBackupResult } from "./types";
+import type {
+  AssetBackupResult,
+  HistoryV2Backup,
+  LocalHistoryBackupErrorCode,
+  LocalHistoryBackupResult,
+} from "./types";
 
 const AUTO_BACKUP_FILE_PATTERN = /^bilibili-history-\d{4}-\d{2}-\d{2}-\d{6}\.json$/;
 
 /** 归档图片字节所在的子目录名 */
 export const ASSET_BACKUP_DIRECTORY = "images";
 
-export interface AssetBackupResult {
-  total: number;
-  written: number;
-  skipped: number;
-  failed: number;
-}
+export type { AssetBackupResult } from "./types";
 
 /**
  * 把归档的图片字节写进 `images/` 子目录，一图一文件。
@@ -264,38 +265,43 @@ export const isLocalDirectoryBackupSupported = (): boolean => {
 
 export const buildHistoryBackupJson = async (
   selectedItems: BackupItems = DEFAULT_LOCAL_HISTORY_BACKUP_ITEMS,
+  historyBackup?: HistoryV2Backup,
 ): Promise<{
   json: string;
   recordCount: number;
   contentCount: number;
   eventCount: number;
   includesHistory: boolean;
+  itemCounts: Partial<Record<BackupItemKey, number>>;
   summary: string;
 }> => {
+  const exportedAt = new Date().toISOString();
   const data: Record<string, unknown> = {
-    formatVersion: 2,
-    exportedAt: new Date().toISOString(),
+    version: "3.0",
+    formatVersion: 3,
+    exportTime: exportedAt,
+    exportedAt,
   };
   const summaries: string[] = [];
+  const itemCounts: Partial<Record<BackupItemKey, number>> = {};
   let contentCount = 0;
   let eventCount = 0;
 
   if (selectedItems.history) {
     const [history, historyEvents, historyTombstones] = await Promise.all([
       getAllHistory(),
-      getAllHistoryEvents(),
-      getAllHistoryTombstones(),
+      historyBackup ? Promise.resolve(historyBackup.events) : getAllHistoryEvents(),
+      historyBackup ? Promise.resolve(historyBackup.tombstones) : getAllHistoryTombstones(),
     ]);
-    data.history = history;
-    data.historyEvents = historyEvents;
-    data.historyTombstones = historyTombstones;
+    Object.assign(data, buildHistoryBackupV3Fields(history, historyEvents, historyTombstones));
     contentCount = history.length;
     eventCount = historyEvents.length;
+    itemCounts.history = eventCount;
     summaries.push(`历史记录 ${contentCount} 个内容 / ${eventCount} 次观看`);
   }
 
   for (const item of LOCAL_BACKUP_DATA_ITEMS) {
-    if (!selectedItems[item.key]) continue;
+    if (!selectedItems[item.key] && item.key !== "ignoredInteractions") continue;
     // 统一消失档案：把旧 store 的收藏档案一起并进来。
     // 界面上只有「消失档案」一个勾选项——分两个选项让用户去理解
     // 「消失档案（旧）/ 统一消失档案」的区别是没必要的负担，
@@ -307,20 +313,23 @@ export const buildHistoryBackupJson = async (
       ]);
       const merged = mergeArchiveWithLegacy(archive, legacy);
       data[item.key] = merged;
+      itemCounts[item.key] = merged.length;
       summaries.push(`${item.label} ${merged.length} 条`);
       continue;
     }
     const records = await item.getAll();
     data[item.key] = records;
+    itemCounts[item.key] = records.length;
     summaries.push(`${item.label} ${records.length} 条`);
   }
 
   return {
-    json: JSON.stringify(data, null, 2),
+    json: JSON.stringify(data),
     recordCount: eventCount,
     contentCount,
     eventCount,
     includesHistory: selectedItems.history,
+    itemCounts,
     summary: summaries.join("，"),
   };
 };
@@ -486,8 +495,9 @@ export const runLocalHistoryBackup = async (
   // 归档的图片字节单独写进 images/ 子目录。
   // 失败**不判整次备份失败**——JSON 才是主体，图片是附加保险。
   let assetSummary = "";
+  let assetResult: AssetBackupResult | null = null;
   try {
-    const assetResult = await withTimeout(
+    assetResult = await withTimeout(
       (async () => {
         const assets = await getAllAssets();
         return writeAssetFiles(directoryHandle, assets);
@@ -541,6 +551,8 @@ export const runLocalHistoryBackup = async (
     recordCount: backupData.recordCount,
     contentCount: backupData.contentCount,
     eventCount: backupData.eventCount,
+    itemCounts: backupData.itemCounts,
+    images: assetResult,
     summary: [backupData.summary, assetSummary].filter(Boolean).join("，"),
     completedAt,
     cleanupWarning: cleanupWarning || undefined,

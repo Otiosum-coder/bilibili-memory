@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  BACKUP_KEY_SPECS,
-  buildBackupPreview,
-  formatBackupPreview,
-} from "./backupPreview";
+import { BACKUP_KEY_SPECS, buildBackupPreview, formatBackupPreview } from "./backupPreview";
 
 describe("buildBackupPreview", () => {
   it("统计出哪些是新增、哪些本地已有", () => {
@@ -52,7 +48,10 @@ describe("buildBackupPreview", () => {
   });
 
   it("关注用 mid 判重", () => {
-    const rows = buildBackupPreview({ following: [{ mid: 7 }, { mid: 8 }] }, { following: new Set(["7"]) });
+    const rows = buildBackupPreview(
+      { following: [{ mid: 7 }, { mid: 8 }] },
+      { following: new Set(["7"]) },
+    );
     expect(rows[0]).toMatchObject({ incoming: 2, existing: 1, isNew: 1 });
   });
 
@@ -79,6 +78,66 @@ describe("buildBackupPreview", () => {
     expect(rows[0]).toMatchObject({ incoming: 1, existing: 1, isNew: 0 });
   });
 
+  it("V3 history 从事件和兼容快照统计唯一内容数", () => {
+    const rows = buildBackupPreview(
+      {
+        formatVersion: 3,
+        historyEvents: [{ id: 1 }, { id: 1 }, { id: 2 }],
+        historyFallback: [{ id: 3 }, { id: 2 }],
+      },
+      {},
+      1,
+    );
+
+    expect(rows[0]).toMatchObject({
+      key: "history",
+      incoming: 3,
+      existing: null,
+      isNew: null,
+      eventCount: 3,
+    });
+  });
+
+  it("V3 history 使用精确的本地内容 ID 重合数", () => {
+    const rows = buildBackupPreview(
+      {
+        formatVersion: 3,
+        historyEvents: [{ id: 10 }, { id: 20 }, { id: 20 }, { id: 30 }],
+      },
+      {},
+      100,
+      new Set(["10", "99"]),
+    );
+
+    expect(rows[0]).toMatchObject({ incoming: 3, existing: 1, isNew: 2, eventCount: 4 });
+  });
+
+  it("V3 合并数字和字符串主键，忽略非法主键", () => {
+    const rows = buildBackupPreview(
+      {
+        formatVersion: 3,
+        historyEvents: [{ id: 7 }, { id: 8 }],
+        historyFallback: [{ id: "007" }, { id: [9] }, { id: true }, { id: -1 }, null],
+      },
+      {},
+      2,
+      new Set(["1", "9"]),
+    );
+
+    expect(rows[0]).toMatchObject({ incoming: 2, existing: 0, isNew: 2, eventCount: 2 });
+  });
+
+  it("旧版历史预览使用真实主键交集并保留观看次数", () => {
+    const rows = buildBackupPreview(
+      { history: [{ id: 1 }, { id: 2 }], historyEvents: [{ id: 1 }, { id: 1 }, { id: 2 }] },
+      {},
+      2,
+      new Set(["1", "3"]),
+    );
+
+    expect(rows[0]).toMatchObject({ incoming: 2, existing: 1, isNew: 1, eventCount: 3 });
+  });
+
   it("忽略文件里没有的数据项", () => {
     const rows = buildBackupPreview({ favFolders: [{ id: 1 }] }, {});
     expect(rows.map((row) => row.key)).toEqual(["favFolders"]);
@@ -90,7 +149,10 @@ describe("buildBackupPreview", () => {
   });
 
   it("缺少判重键的条目不计入重复，但计入总数", () => {
-    const rows = buildBackupPreview({ favFolders: [{ id: 1 }, {}] }, { favFolders: new Set(["1"]) });
+    const rows = buildBackupPreview(
+      { favFolders: [{ id: 1 }, {}] },
+      { favFolders: new Set(["1"]) },
+    );
     expect(rows[0]).toMatchObject({ incoming: 2, existing: 1, isNew: 1 });
   });
 
@@ -117,6 +179,37 @@ describe("formatBackupPreview", () => {
     ]);
 
     expect(text).toContain("收藏夹：3 条，本地都已有");
+  });
+
+  it("V3 历史预览区分内容数和观看事件数", () => {
+    const text = formatBackupPreview([
+      {
+        key: "history",
+        label: "历史记录",
+        incoming: 3,
+        existing: 1,
+        isNew: 2,
+        eventCount: 8,
+      },
+    ]);
+
+    expect(text).toContain("历史记录：3 个内容 / 8 次观看，其中 2 个内容是新的，1 个本地已有");
+  });
+
+  it("没有本地 ID 集合时不以总数冒充 V3 重合数", () => {
+    const text = formatBackupPreview([
+      {
+        key: "history",
+        label: "历史记录",
+        incoming: 100,
+        existing: null,
+        isNew: null,
+        eventCount: 120,
+      },
+    ]);
+
+    expect(text).toContain("历史记录：100 个内容 / 120 次观看，本地重合数未计算");
+    expect(text).toContain("部分项目未比较");
   });
 
   it("空预览给出明确提示", () => {

@@ -127,9 +127,10 @@ const BackupReminderController = () => {
 
 interface MainLayoutProps {
   children: React.ReactNode;
+  preview: boolean;
 }
 
-const MainLayout = ({ children }: MainLayoutProps) => {
+const MainLayout = ({ children, preview }: MainLayoutProps) => {
   const location = useLocation();
   const navigate = useNavigate();
   const isWelcome = location.pathname === "/welcome";
@@ -224,7 +225,10 @@ const MainLayout = ({ children }: MainLayoutProps) => {
     <div className="ui-app-glass flex h-screen dark:bg-[#0a0a0a] dark:text-neutral-100">
       {!isWelcome && <Sidebar />}
       {/* 主内容区域 */}
-      <div className={`${!isWelcome ? "ml-[152px]" : ""} w-full transition-all duration-300`}>
+      <div
+        className={`${!isWelcome ? "ml-[152px]" : ""} w-full transition-all duration-300`}
+        data-style-preview={preview && location.pathname !== "/favorites" ? true : undefined}
+      >
         {children}
       </div>
       {!isWelcome && isFirstRunGuideReady && !isFirstRunGuideOpen && (
@@ -246,27 +250,36 @@ const MainLayout = ({ children }: MainLayoutProps) => {
 };
 
 const App = () => {
+  const [preview, setPreview] = useState(false);
+  const [formatNumbers, setFormatNumbers] = useState(false);
+  const styleProps = {
+    preview,
+    onPreviewChange: setPreview,
+    formatNumbers: preview && formatNumbers,
+    onFormatNumbersChange: setFormatNumbers,
+  };
+
   return (
     <HashRouter>
       <Toaster position="top-center" />
-      <MainLayout>
+      <MainLayout preview={preview}>
         <div>
           <Suspense fallback={<RouteLoading />}>
             <Routes>
               <Route path="/welcome" element={<Welcome />} />
               {/* 首页 = 总览；历史记录移到 /history */}
-              <Route path="/" element={<Dashboard />} />
-              <Route path="/history" element={<History />} />
+              <Route path="/" element={<Dashboard {...styleProps} />} />
+              <Route path="/history" element={<History {...styleProps} />} />
               <Route path="/about" element={<About />} />
-              <Route path="/settings" element={<Settings />} />
-              <Route path="/webdav-sync" element={<WebDavSync />} />
+              <Route path="/settings" element={<Settings {...styleProps} />} />
+              <Route path="/webdav-sync" element={<WebDavSync {...styleProps} />} />
               <Route path="/favorites" element={<Favorites />} />
               <Route path="/following" element={<Following />} />
-              <Route path="/interactions" element={<Interactions />} />
+              <Route path="/interactions" element={<Interactions {...styleProps} />} />
               <Route path="/vanished" element={<Vanished />} />
               {/* 旧地址保留：总览改做首页后，/dashboard 重定向到 / */}
               <Route path="/dashboard" element={<Navigate to="/" replace />} />
-              <Route path="/collections" element={<SubscribedCollections />} />
+              <Route path="/collections" element={<SubscribedCollections {...styleProps} />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
           </Suspense>

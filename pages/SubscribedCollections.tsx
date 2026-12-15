@@ -27,6 +27,11 @@ import {
   X,
 } from "lucide-react";
 import { Pagination } from "../components/Pagination";
+import {
+  formatPreviewCount,
+  RailPreviewSwitch,
+  type StylePreviewProps,
+} from "../components/StylePreviewSwitch";
 import { formatInteractionDuration } from "../utils/interactionQuery";
 
 type SearchType = "all" | "title" | "up" | "bvid" | "avid";
@@ -39,7 +44,28 @@ const SEARCH_OPTIONS: { value: SearchType; label: string }[] = [
   { value: "avid", label: "视频 AV 号" },
 ];
 
-export const SubscribedCollections = () => {
+const CollectionGroup = ({
+  title,
+  count,
+  children,
+}: {
+  title: string;
+  count: string | number;
+  children: React.ReactNode;
+}) => (
+  <details open className="group border-b border-gray-200/70 pb-1 last:border-0 dark:border-white/10">
+    <summary className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-2 py-3 text-sm font-semibold text-gray-700 hover:bg-pink-50 dark:text-neutral-200 dark:hover:bg-white/5 [&::-webkit-details-marker]:hidden">
+      <ChevronDownIcon className="h-4 w-4 -rotate-90 text-pink-500 group-open:rotate-0" aria-hidden="true" />
+      {title}
+      <span className="ml-auto text-xs font-medium tabular-nums text-gray-500 dark:text-neutral-400">{count}</span>
+    </summary>
+    {children}
+  </details>
+);
+
+export const SubscribedCollections = (styleProps: StylePreviewProps) => {
+  const { preview, formatNumbers } = styleProps;
+  const count = (value: number) => formatPreviewCount(value, formatNumbers);
   const [searchParams] = useSearchParams();
   const [collections, setCollections] = useState<SubscribedCollection[]>([]);
   const [selectedCollectionId, setSelectedCollectionId] = useState<number | null>(null);
@@ -440,6 +466,72 @@ export const SubscribedCollections = () => {
   const searchLabel =
     SEARCH_OPTIONS.find((option) => option.value === searchType)?.label || "综合搜索";
 
+  const active = preview ? collections.filter((collection) => !collection.localRestore) : collections;
+  const restored = preview ? collections.filter((collection) => collection.localRestore) : [];
+  const selectedStyle = "bg-pink-50 text-pink-700 dark:bg-pink-500/15 dark:text-pink-300";
+  const collectionRow = (collection: SubscribedCollection) => (
+    <button
+      key={`collection-${collection.id}`}
+      type="button"
+      aria-current={selectedCollectionId === collection.id || undefined}
+      onClick={() => {
+        setArchiveDetail(null);
+        setArchiveResources([]);
+        setSelectedCollectionId(collection.id);
+      }}
+      className={`mb-1 w-full rounded-lg p-3 text-left transition-colors ${
+        selectedCollectionId === collection.id
+          ? preview ? selectedStyle : "bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400"
+          : "hover:bg-gray-100 dark:hover:bg-neutral-800"
+      }`}
+    >
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span className="truncate font-medium" title={collection.title}>{collection.title}</span>
+        {collection.localRestore && (
+          <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:bg-amber-500/10 dark:text-amber-400">
+            本地恢复
+          </span>
+        )}
+      </div>
+      <div className="mt-1 truncate text-xs text-gray-400 dark:text-neutral-500">
+        {collection.upper?.name || "未知 UP 主"} ·{" "}
+        {count(localCounts[collection.id] ?? collection.media_count)} 个视频
+      </div>
+    </button>
+  );
+  const archiveRows = collectionArchives.map((archive) => {
+    const reason = archive.reason === "collection_gone" ? "已离开订阅" : "合集已失效";
+    const title = archive.title || `合集 ${archive.id}`;
+    return (
+      <button
+        key={`archive-${archive.id}`}
+        type="button"
+        aria-current={archiveDetail?.id === archive.id || undefined}
+        onClick={() => void openArchiveDetail(archive)}
+        className={`mb-1 w-full rounded-lg p-3 text-left transition-colors ${
+          archiveDetail?.id === archive.id
+            ? preview ? selectedStyle : "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"
+            : "hover:bg-amber-50 dark:hover:bg-amber-500/10"
+        }`}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <span
+            className={`truncate font-medium ${preview && archiveDetail?.id === archive.id ? "" : "text-gray-700 dark:text-neutral-300"}`}
+            title={title}
+          >
+            {title}
+          </span>
+          <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/10 dark:text-amber-400">
+            {preview ? reason : "本地备份"}
+          </span>
+        </div>
+        <div className="mt-1 truncate text-xs text-gray-400 dark:text-neutral-500">
+          {preview ? archive.upper?.name || "未知 UP 主" : reason} · {count(archive.resourceCount)} 条
+        </div>
+      </button>
+    );
+  });
+
   return (
     <div className="ui-glass-scope flex h-screen bg-gray-50 dark:bg-[#0a0a0a]">
       <aside className="ui-glass-rail w-64 bg-white dark:bg-neutral-900 border-r border-gray-200 dark:border-neutral-800 overflow-y-auto flex-shrink-0">
@@ -460,62 +552,28 @@ export const SubscribedCollections = () => {
           </button>
         </div>
 
+        <RailPreviewSwitch {...styleProps} />
         <div className="p-2">
-          {collections.map((collection) => (
-            <button
-              key={collection.id}
-              type="button"
-              onClick={() => {
-                setArchiveDetail(null);
-                setArchiveResources([]);
-                setSelectedCollectionId(collection.id);
-              }}
-              className={`w-full p-3 rounded-lg text-left mb-1 transition-colors ${
-                selectedCollectionId === collection.id
-                  ? "bg-blue-50 dark:bg-blue-500/10 text-blue-600 dark:text-blue-400"
-                  : "hover:bg-gray-100 dark:hover:bg-neutral-800"
-              }`}
-            >
-              <div className="flex min-w-0 items-center gap-1.5">
-                <span className="truncate font-medium">{collection.title}</span>
-                {collection.localRestore && (
-                  <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:bg-amber-500/10 dark:text-amber-400">
-                    本地恢复
-                  </span>
-                )}
-              </div>
-              <div className="text-xs text-gray-400 dark:text-neutral-500 mt-1 truncate">
-                {collection.upper?.name || "未知 UP 主"} ·{" "}
-                {localCounts[collection.id] ?? collection.media_count} 个视频
-              </div>
-            </button>
-          ))}
-
-          {collectionArchives.map((archive) => (
-            <button
-              key={archive.id}
-              type="button"
-              onClick={() => void openArchiveDetail(archive)}
-              className={`mb-1 w-full rounded-lg p-3 text-left transition-colors ${
-                archiveDetail?.id === archive.id
-                  ? "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"
-                  : "hover:bg-amber-50 dark:hover:bg-amber-500/10"
-              }`}
-            >
-              <div className="flex min-w-0 items-center gap-2">
-                <span className="truncate font-medium text-gray-700 dark:text-neutral-300">
-                  {archive.title || `合集 ${archive.id}`}
-                </span>
-                <span className="shrink-0 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:bg-amber-500/10 dark:text-amber-400">
-                  本地备份
-                </span>
-              </div>
-              <div className="mt-1 truncate text-xs text-gray-400 dark:text-neutral-500">
-                {archive.reason === "collection_gone" ? "已离开订阅" : "合集已失效"} ·{" "}
-                {archive.resourceCount} 条
-              </div>
-            </button>
-          ))}
+          {preview ? (
+            <>
+              {active.length > 0 && (
+                <CollectionGroup title="正在订阅" count={count(active.length)}>
+                  {active.map(collectionRow)}
+                </CollectionGroup>
+              )}
+              {restored.length + archiveRows.length > 0 && (
+                <CollectionGroup title="本地备份" count={count(restored.length + archiveRows.length)}>
+                  {restored.map(collectionRow)}
+                  {archiveRows}
+                </CollectionGroup>
+              )}
+            </>
+          ) : (
+            <>
+              {collections.map(collectionRow)}
+              {archiveRows}
+            </>
+          )}
 
           {!isSyncingCollections && collections.length === 0 && collectionArchives.length === 0 && (
             <div className="p-5 text-center text-sm text-gray-400 dark:text-neutral-500">
@@ -538,7 +596,7 @@ export const SubscribedCollections = () => {
                     </span>
                   )}
                   <span className="shrink-0 text-sm font-normal text-gray-500 dark:text-neutral-400 bg-gray-50 dark:bg-neutral-800 px-2 py-1 rounded-full border border-gray-100 dark:border-neutral-700">
-                    {filteredResources.length} 个视频
+                    {count(filteredResources.length)} 个视频
                   </span>
                 </h1>
                 {selectedCollection.localRestore && (
@@ -660,7 +718,7 @@ export const SubscribedCollections = () => {
                       {archiveDetail.reason === "collection_gone" ? "已离开订阅" : "合集已失效"}
                     </span>
                     <span className="shrink-0 rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
-                      {filteredResources.length} 个视频
+                      {count(filteredResources.length)} 个视频
                     </span>
                   </div>
                   <p className="mt-1 text-sm text-gray-500 dark:text-neutral-400">

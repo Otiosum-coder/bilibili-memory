@@ -47,7 +47,13 @@ const LOCAL_BACKUP_ITEM_OPTIONS: { key: BackupItemKey; label: string }[] = [
   { key: "interactions", label: "点赞与投币" },
 ];
 
-export const LocalHistoryBackupPanel = () => {
+export const LocalHistoryBackupPanel = ({
+  preview = false,
+  onBackupComplete,
+}: {
+  preview?: boolean;
+  onBackupComplete?: (result: LocalHistoryBackupResult) => void;
+}) => {
   const supported = isLocalDirectoryBackupSupported();
   const [enabled, setEnabled] = useState(false);
   const [backupItems, setBackupItems] = useState<BackupItems>(DEFAULT_LOCAL_HISTORY_BACKUP_ITEMS);
@@ -100,7 +106,11 @@ export const LocalHistoryBackupPanel = () => {
     ]);
 
     setEnabled(Boolean(storedEnabled));
-    setBackupItems({ ...DEFAULT_LOCAL_HISTORY_BACKUP_ITEMS, ...storedBackupItems });
+    setBackupItems({
+      ...DEFAULT_LOCAL_HISTORY_BACKUP_ITEMS,
+      ...storedBackupItems,
+      ignoredInteractions: true,
+    });
     setIntervalHours(Number(storedInterval));
     setRetentionCount(Number(storedRetention));
     setDirectoryName(String(storedDirectoryName));
@@ -192,6 +202,7 @@ export const LocalHistoryBackupPanel = () => {
         throw new Error(result.error || "历史记录备份失败");
       }
 
+      onBackupComplete?.(result);
       await loadSettings();
       toast.success(
         result.cleanupWarning
@@ -384,12 +395,13 @@ export const LocalHistoryBackupPanel = () => {
                 options={LOCAL_BACKUP_ITEM_OPTIONS}
                 value={backupItems}
                 onChange={(next) => {
-                  setBackupItems(next);
-                  void setStorageValue(LOCAL_HISTORY_BACKUP_ITEMS, next);
+                  const updated = { ...next, ignoredInteractions: true };
+                  setBackupItems(updated);
+                  void setStorageValue(LOCAL_HISTORY_BACKUP_ITEMS, updated);
                 }}
                 disabled={isRunning}
                 accent="emerald"
-                scopeHint="只影响本地目录备份。WebDAV 同步与 JSON 导出各有自己的备份内容，互不影响。"
+                scopeHint="只影响本地目录备份。互动忽略名单始终包含；WebDAV 同步与 JSON 导出各有自己的备份内容，互不影响。"
               />
             </div>
 
@@ -452,7 +464,7 @@ export const LocalHistoryBackupPanel = () => {
                   </dd>
                 </div>
               )}
-              {lastSuccessAt > 0 && backupItems.history && (
+              {!preview && lastSuccessAt > 0 && backupItems.history && (
                 <div className="flex justify-between gap-3">
                   <dt>记录数量</dt>
                   <dd className="tabular-nums">{lastRecordCount.toLocaleString()} 条</dd>

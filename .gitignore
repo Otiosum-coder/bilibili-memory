@@ -10,6 +10,7 @@ lerna-debug.log*
 node_modules
 package-lock.json
 .output
+.output-style-preview
 stats.html
 stats-*.json
 .wxt

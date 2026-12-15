@@ -1,5 +1,10 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { HistoryItem } from "../components/HistoryItem";
+import {
+  formatPreviewCount,
+  StylePreviewSwitch,
+  type StylePreviewProps,
+} from "../components/StylePreviewSwitch";
 import { HistorySyncModal } from "../components/HistorySyncModal";
 import { HistoryViewSettingsModal } from "../components/HistoryViewSettingsModal";
 import type { HistoryViewSettings } from "../components/HistoryViewSettingsModal";
@@ -30,11 +35,41 @@ import {
 } from "../utils/constants";
 import { DateRangePicker } from "../components/DateRangePicker";
 import { getStorageValue, setStorageValue } from "../utils/storage";
+import { toDayKey } from "../utils/historyStats";
 
 const DEFAULT_PAGE_SIZE = 100;
 
 const getHistoryItemKey = (item: HistoryListItem) =>
   "event_id" in item ? item.event_id : `${item.business}:${item.id}`;
+
+const HistoryDay = ({ day }: { day: string }) => {
+  const date = new Date(`${day}T00:00:00`);
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  const valid = !Number.isNaN(date.getTime());
+  const label = valid
+    ? date.toLocaleDateString("zh-CN", {
+        year: date.getFullYear() === today.getFullYear() ? undefined : "numeric",
+        month: "long",
+        day: "numeric",
+      })
+    : "日期未知";
+  const relative =
+    day === toDayKey(today.getTime() / 1000)
+      ? "今天"
+      : day === toDayKey(yesterday.getTime() / 1000)
+        ? "昨天"
+        : valid && date.toLocaleDateString("zh-CN", { weekday: "short" });
+
+  return (
+    <h3 className="col-span-full flex items-center gap-2.5 text-base font-semibold">
+      <time dateTime={valid ? day : undefined}>{label}</time>
+      <span className="text-xs font-medium text-slate-600 dark:text-neutral-300">{relative}</span>
+      <span className="h-px flex-1 bg-slate-900/10 dark:bg-white/15" />
+    </h3>
+  );
+};
 
 const HistoryCardSkeleton = () => (
   <div
@@ -53,8 +88,10 @@ const HistoryCardSkeleton = () => (
   </div>
 );
 
-export const History: React.FC = () => {
+export const History = (styleProps: StylePreviewProps) => {
+  const { preview, formatNumbers } = styleProps;
   const [history, setHistory] = useState<HistoryListItem[]>([]);
+  const [groupByDay, setGroupByDay] = useState(true);
   const [keyword, setKeyword] = useState("");
   const [debouncedKeyword] = useDebounce(keyword, 500);
 
@@ -73,6 +110,11 @@ export const History: React.FC = () => {
   const [displayMode, setDisplayMode] = useState<HistoryDisplayMode>("content");
   // null means the stored value is not loaded yet
   const [loadMode, setLoadMode] = useState<"pagination" | "scroll" | null>(null);
+  const grouped = preview && groupByDay && loadMode === "scroll";
+  const days = useMemo(
+    () => (grouped ? history.map((item) => toDayKey(item.view_at)) : []),
+    [grouped, history],
+  );
   const [currentPage, setCurrentPage] = useState(1);
   const [totalFiltered, setTotalFiltered] = useState(0);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
@@ -464,13 +506,26 @@ export const History: React.FC = () => {
         <div className="mx-auto max-w-[1600px] px-4 py-4 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="min-w-0">
-              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <h1 className="text-xl font-semibold tracking-[-0.02em] text-gray-950 dark:text-white sm:text-2xl">
                   历史记录
                 </h1>
-                <span className="whitespace-nowrap text-sm tabular-nums text-gray-500 dark:text-neutral-400">
-                  {totalHistoryCount} {displayMode === "visit" ? "次观看" : "个内容"}
+                <span className={`whitespace-nowrap text-sm tabular-nums text-gray-500 dark:text-neutral-400 ${formatNumbers ? "preview-counts" : ""}`}>
+                  <span>{formatPreviewCount(totalHistoryCount, formatNumbers)}</span>{" "}
+                  {displayMode === "visit" ? "次观看" : "个内容"}
                 </span>
+                <StylePreviewSwitch {...styleProps} />
+                {preview && loadMode === "scroll" && (
+                  <label className="flex cursor-pointer items-center gap-1.5 text-[13px] text-slate-600 dark:text-neutral-300">
+                    <input
+                      type="checkbox"
+                      className="h-3.5 w-3.5 accent-pink-600"
+                      checked={groupByDay}
+                      onChange={(event) => setGroupByDay(event.target.checked)}
+                    />
+                    按日期分组
+                  </label>
+                )}
               </div>
               <p className="mt-1 hidden text-sm text-gray-500 dark:text-neutral-400 sm:block">
                 搜索、筛选并管理你的本地观看记录
@@ -797,13 +852,19 @@ export const History: React.FC = () => {
           )}
           {isInitialLoading
             ? Array.from({ length: 8 }, (_, index) => <HistoryCardSkeleton key={index} />)
-            : history.map((item) => (
-                <HistoryItem
-                  key={getHistoryItemKey(item)}
-                  item={item}
-                  displayMode={displayMode}
-                  onDelete={() => handleHistoryDelete(item)}
-                />
+            : history.map((item, index) => (
+                <React.Fragment key={getHistoryItemKey(item)}>
+                  {days[index] && days[index] !== days[index - 1] && (
+                    <HistoryDay day={days[index]} />
+                  )}
+                  <HistoryItem
+                    item={item}
+                    displayMode={displayMode}
+                    grouped={grouped}
+                    preview={preview}
+                    onDelete={() => handleHistoryDelete(item)}
+                  />
+                </React.Fragment>
               ))}
 
           {loadMode === "scroll" && history.length > 0 && (

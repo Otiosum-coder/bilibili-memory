@@ -4465,7 +4465,9 @@ export default defineBackground(() => {
         ...DEFAULT_WEBDAV_SYNC_ITEMS,
         ...savedSyncItems,
       };
-      const items = WEBDAV_DATA_ITEMS.filter((item) => syncItems[item.key]);
+      const items = WEBDAV_DATA_ITEMS.filter(
+        (item) => item.key === "ignoredInteractions" || syncItems[item.key],
+      );
       if (items.length === 0) {
         console.log("WebDAV 同步数据项均未勾选，跳过自动同步");
         return;

@@ -13,6 +13,11 @@ import {
   X,
 } from "lucide-react";
 import { Pagination } from "../components/Pagination";
+import {
+  formatPreviewCount,
+  RailPreviewSwitch,
+  type StylePreviewProps,
+} from "../components/StylePreviewSwitch";
 import { createAssetObjectUrl } from "../utils/assetArchive";
 import { INTERACTIONS_LAST_SYNC, INTERACTIONS_SYNC_PROGRESS } from "../utils/constants";
 import {
@@ -352,7 +357,8 @@ const InteractionCardView = ({
   );
 };
 
-const Interactions = () => {
+const Interactions = (styleProps: StylePreviewProps) => {
+  const { preview, formatNumbers } = styleProps;
   const [items, setItems] = useState<InteractionItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
@@ -606,6 +612,7 @@ const Interactions = () => {
           </button>
         </div>
 
+        <RailPreviewSwitch {...styleProps} />
         <nav className="flex-1 overflow-y-auto p-2">
           {items.length === 0 ? (
             <div className="px-3 py-4 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">
@@ -633,7 +640,7 @@ const Interactions = () => {
                 >
                   <span>{option.label}</span>
                   <span className="text-xs text-gray-400 dark:text-neutral-500">
-                    {option.count}
+                    {formatPreviewCount(option.count, formatNumbers)}
                   </span>
                 </button>
               ))}
@@ -669,7 +676,7 @@ const Interactions = () => {
                   >
                     <span className="truncate">{option.label}</span>
                     <span className="shrink-0 text-xs text-gray-400 dark:text-neutral-500">
-                      {count}
+                      {formatPreviewCount(count, formatNumbers)}
                     </span>
                   </button>
                 );
@@ -693,6 +700,25 @@ const Interactions = () => {
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1500px] px-6 py-5 lg:px-10">
           {/* 这个页面存在的理由，必须写清楚：不写用户不知道 B 站那边已经把数据删了 */}
+          {preview ? (
+            <details className="group mb-4 rounded-xl border border-pink-200/60 bg-pink-50/60 text-[13px] leading-6 text-gray-700 dark:border-pink-500/20 dark:bg-pink-500/5 dark:text-neutral-200">
+              <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 [&::-webkit-details-marker]:hidden">
+                <span className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 shrink-0 text-pink-500" aria-hidden="true" />
+                  B 站只展示最近 20 条，已记录的点赞和投币会保留在本地。
+                </span>
+                <span className="ml-auto inline-flex items-center gap-1 font-medium text-pink-700 dark:text-pink-300">
+                  这些日期是怎么来的？
+                  <ChevronDown className="h-4 w-4 group-open:rotate-180" aria-hidden="true" />
+                </span>
+              </summary>
+              <div className="mx-4 space-y-1 border-t border-pink-200/60 py-3 dark:border-pink-500/20">
+                <p><strong>点赞：</strong>没有实际点赞时间，首次同步的记录标为「早期」，之后显示本地首次记录日期。</p>
+                <p><strong>投币：</strong>优先显示实际投币时间，缺失时使用本地首次记录日期。</p>
+                <p>日期排序以右下角的日期为准。左上角是互动类型，右上角是异常状态，无法确认时标为「未判定」。悬停可查看更多信息。</p>
+              </div>
+            </details>
+          ) : (
           <div className="mb-5 flex items-start gap-3 rounded-xl border border-pink-100 bg-pink-50/60 p-4 text-xs leading-relaxed text-pink-700 dark:border-pink-500/20 dark:bg-pink-500/5 dark:text-pink-200">
             <Sparkles className="mt-0.5 h-4 w-4 shrink-0" />
             <div>
@@ -711,11 +737,13 @@ const Interactions = () => {
             </div>
           </div>
 
-          <div className="ui-filter-bar mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm md:flex-row md:items-center dark:border-neutral-800 dark:bg-neutral-900">
+          )}
+
+          <div className={`ui-filter-bar mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 ${preview ? "2xl:flex-row 2xl:items-center" : "md:flex-row md:items-center"}`}>
             <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
               {INTERACTION_TYPE_LABEL[type]}
               <span className="whitespace-nowrap rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
-                {activeFilterLabel} {filtered.length} 个视频
+                {activeFilterLabel} {formatPreviewCount(filtered.length, formatNumbers)} 个视频
               </span>
             </h1>
 

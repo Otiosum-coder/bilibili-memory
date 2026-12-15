@@ -13,6 +13,7 @@ import {
   HistoryItem,
   HistoryListItem,
   HistoryTombstone,
+  HistoryUploadMarker,
   HistoryV2Backup,
   IgnoredInteraction,
   InteractionItem,
@@ -24,6 +25,7 @@ import {
   VanishedFavResource,
 } from "./types";
 import dayjs from "dayjs";
+import { normalizeHistoryBackupFallbackRows } from "./historyBackupV3";
 import { recordStorageWarning } from "./storageHealth";
 import { estimateJsonBytes } from "./storageFormat";
 import { getStorageValue, setStorageValue } from "./storage";
@@ -775,6 +777,7 @@ export const upsertHistorySnapshots = async (
   history: HistoryItem[],
   source: HistoryEventSource = "bilibili",
   legacyDeletedIds?: ReadonlySet<number>,
+  importedEvents?: readonly HistoryEvent[],
 ): Promise<{
   newEvents: number;
   updatedEvents: number;
@@ -790,6 +793,11 @@ export const upsertHistorySnapshots = async (
   const normalizedEvents = history
     .map((item) => createHistoryEvent(item, source))
     .filter((event): event is HistoryEvent => Boolean(event));
+  const importedObservedAt = new Map(
+    (importedEvents ?? [])
+      .filter((event) => Number.isFinite(event.observed_at) && event.observed_at > 0)
+      .map((event) => [event.event_id, event.observed_at]),
+  );
   const tombstones = await getAllHistoryTombstones();
   const acceptedEvents = normalizedEvents.filter(
     (event) => !isBlockedByTombstone(tombstones, event, legacyDeletedIds),
@@ -838,7 +846,8 @@ export const upsertHistorySnapshots = async (
       const existingEvent = existingEvents[index];
       eventStore.put({
         ...event,
-        observed_at: existingEvent?.observed_at ?? event.observed_at,
+        observed_at:
+          existingEvent?.observed_at ?? importedObservedAt.get(event.event_id) ?? event.observed_at,
       });
       if (existingEvent) updatedEvents++;
       else newEvents++;
@@ -981,6 +990,13 @@ export const getTotalHistoryCount = async (
       reject(request.error);
     };
   });
+};
+
+export const getBackupHistoryIds = async (): Promise<Set<string>> => {
+  const db = await openDB();
+  const tx = db.transaction("history", "readonly");
+  const keys = await requestResult(tx.objectStore("history").getAllKeys());
+  return new Set(keys.map(String));
 };
 
 export const getHistory = async (
@@ -1583,11 +1599,89 @@ export const mergeHistoryV2Backup = async (
   const removed = await applyAllHistoryTombstones();
 
   const snapshots = backup.events.map((event) => historyEventToItem(event));
-  const result = await upsertHistorySnapshots(snapshots, "webdav");
+  const result = await upsertHistorySnapshots(snapshots, "webdav", undefined, backup.events);
   return {
     merged: result.newEvents + result.updatedEvents,
     skipped: result.skippedByTombstone + removed,
   };
+};
+
+export const mergeHistoryBackupFallback = async (
+  fallbackRows: unknown[],
+  deletedHistoryIds?: ReadonlySet<number>,
+): Promise<{ merged: number; skipped: number }> => {
+  if (fallbackRows.length === 0) return { merged: 0, skipped: 0 };
+
+  await ensureLegacyHistoryTombstonesMigrated();
+  const db = await openDB();
+  const tx = db.transaction(["history", "historyTombstones"], "readwrite");
+  const store = tx.objectStore("history");
+  const done = transactionDone(tx);
+  let merged = 0;
+  const deletionRequest = tx.objectStore("historyTombstones").getAll();
+  deletionRequest.onsuccess = () => {
+    const tombstones = deletionRequest.result as HistoryTombstone[];
+    const { rows } = normalizeHistoryBackupFallbackRows(fallbackRows, (row) => {
+      const event = createHistoryEvent(row, "legacy-import");
+      return event !== null && !isBlockedByTombstone(tombstones, event, deletedHistoryIds);
+    });
+    for (const row of rows) {
+      const request = store.get(row.id);
+      request.onsuccess = () => {
+        const existing = request.result as HistoryItem | undefined;
+        if (existing && row.view_at < Number(existing.view_at)) return;
+        const sameVisit =
+          existing?.business === row.business && Number(existing.view_at) === row.view_at;
+        store.put({
+          ...row,
+          uploaded: row.uploaded === true || (sameVisit && existing.uploaded === true),
+        });
+        merged += 1;
+      };
+    }
+  };
+  await done;
+  return { merged, skipped: fallbackRows.length - merged };
+};
+
+export const restoreHistoryBackupUploadState = async (markers: unknown[]): Promise<void> => {
+  if (markers.length === 0) return;
+
+  const markerById = new Map<number, HistoryUploadMarker>();
+  for (const rawMarker of markers) {
+    if (!Array.isArray(rawMarker) || rawMarker.length !== 3) continue;
+    const [id, viewAt, rawBusiness] = rawMarker;
+    const business = rawBusiness as HistoryItem["business"];
+    if (
+      typeof id !== "number" ||
+      typeof viewAt !== "number" ||
+      typeof rawBusiness !== "string" ||
+      !Number.isSafeInteger(id) ||
+      id <= 0 ||
+      !Number.isSafeInteger(viewAt) ||
+      viewAt <= 0 ||
+      !HISTORY_BUSINESSES.has(business)
+    ) {
+      continue;
+    }
+    markerById.set(id, [id, viewAt, business]);
+  }
+  if (markerById.size === 0) return;
+
+  const db = await openDB();
+  const tx = db.transaction("history", "readwrite");
+  const store = tx.objectStore("history");
+  const done = transactionDone(tx);
+  for (const [id, viewAt, business] of markerById.values()) {
+    const request = store.get(id);
+    request.onsuccess = () => {
+      const item = request.result as HistoryItem | undefined;
+      if (item?.business === business && item.view_at === viewAt && item.uploaded !== true) {
+        store.put({ ...item, uploaded: true });
+      }
+    };
+  }
+  await done;
 };
 
 export const getUnUploadedHistory = async (): Promise<HistoryItem[]> => {
@@ -3708,8 +3802,7 @@ export const countAssets = async (kind?: AssetKind): Promise<number> => {
 /**
  * 取出各 store 的判重键集合，供导入前的预览统计使用。
  *
- * `history` 刻意**不在这里**——它可能有几万条，为了预览全读一遍不值得；
- * 预览时用 `getTotalHistoryCount()` 的总数代替。
+ * `history` 的主键由 `getBackupHistoryIds` 单独读取，避免加载整条历史记录。
  */
 export const getBackupLocalIds = async (): Promise<Record<string, Set<string>>> => {
   const [
