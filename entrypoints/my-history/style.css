@@ -537,7 +537,7 @@ body {
 
 .dashboard-hours {
   min-width: 0;
-  margin-top: 20px;
+  margin-top: 0;
   padding: 16px;
   border: 1px solid rgb(185 152 173 / 17%);
   border-radius: 16px;

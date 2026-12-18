@@ -199,8 +199,8 @@ const REPORT_KIND_WINDOW_LABEL: Record<ReportKind, string> = {
   year: "自然年",
 };
 
-/** 总览「最近在看的 UP 主」最多展示几位，用来和右侧报告区高度对齐 */
-const DASHBOARD_TOP_AUTHOR_LIMIT = 9;
+/** 总览「最近在看的 UP 主」最多展示几位，用来和左侧时段分布卡片高度对齐 */
+const DASHBOARD_TOP_AUTHOR_LIMIT = 7;
 
 // 星期分布已废弃：周几看得多对回顾没有指导意义，改画"时段分布"
 
@@ -242,15 +242,15 @@ const WatchStatsSkeleton = () => (
     <div
       className={`mt-3 ${TREND_CHART_HEIGHT} animate-pulse rounded-lg bg-gray-50 dark:bg-neutral-800/50`}
     />
-    <div className="mt-4 rounded-xl border border-gray-100 p-4 dark:border-neutral-800">
-      <div className={`${HOUR_HEADER_HEIGHT} mb-1`} aria-hidden="true">
-        <div className="h-5 w-44 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
+    <div className="mt-5 grid gap-4 lg:grid-cols-2 lg:items-start" aria-hidden="true">
+      <div className="rounded-xl border border-gray-100 p-4 dark:border-neutral-800">
+        <div className={`${HOUR_HEADER_HEIGHT} mb-1`}>
+          <div className="h-5 w-44 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
+        </div>
+        <div className="mt-3 h-[188px] animate-pulse rounded bg-gray-50 dark:bg-neutral-800/50" />
+        <div className="mt-1 h-[9px] animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
       </div>
-      <div className="mt-3 h-[132px] animate-pulse rounded bg-gray-50 dark:bg-neutral-800/50" />
-      <div className="mt-1 h-[9px] animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
-    </div>
-    <div className="mt-4 grid gap-4 lg:grid-cols-2 lg:items-start" aria-hidden="true">
-      <div>
+      <div className="rounded-xl border border-gray-100 p-4 dark:border-neutral-800">
         <div className="mb-2 h-6 w-48 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
         <div className="h-5 animate-pulse rounded bg-gray-50 dark:bg-neutral-800/50" />
         <div className="mt-0.5">
@@ -261,19 +261,6 @@ const WatchStatsSkeleton = () => (
             </div>
           ))}
         </div>
-      </div>
-      <div className="flex flex-col">
-        <div className="h-5 w-20 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
-        <div className="mt-1 h-4 w-4/5 animate-pulse rounded bg-gray-100 dark:bg-neutral-800" />
-        <div className="mt-3 space-y-2">
-          {Array.from({ length: 3 }).map((_, index) => (
-            <div
-              key={index}
-              className="h-14 animate-pulse rounded-lg bg-gray-50 dark:bg-neutral-800/50"
-            />
-          ))}
-        </div>
-        <div className="mt-3 h-12 animate-pulse rounded bg-gray-50 dark:bg-neutral-800/50" />
       </div>
     </div>
     <span className="sr-only">正在读取完整观看统计</span>
@@ -1447,38 +1434,38 @@ export const Dashboard = () => {
                 )}
               </div>
 
-              {/* 「最爱时段」不再单独占一张卡片：它就是这张分布图上的最高点，
-                  并成一行显示（右对齐的小结），整块图才能占满整行、24 根柱子全部显示出来。 */}
-              <div className="dashboard-hours">
-                <div
-                  className={`${HOUR_HEADER_HEIGHT} flex flex-wrap items-baseline
+              {/* 「最爱时段」并入时段分布图，并与「最近在看的 UP 主」各占一半：
+                  时段图独占整行时两侧留白过大，UP 主榜单并排放更能利用横向空间。 */}
+              <div className="mt-5 grid gap-4 lg:grid-cols-2 lg:items-stretch">
+                <div className="dashboard-hours flex min-w-0 flex-col">
+                  <div
+                    className={`${HOUR_HEADER_HEIGHT} flex flex-wrap items-baseline
                     justify-between gap-2`}
-                >
-                  {/* 用不同视频数：按记录会被长视频带偏。
-                      不再画"星期分布"——周几看得多对回顾没有指导意义，"几点看得多"才有。 */}
-                  <p className="flex items-center gap-1.5 text-sm font-medium text-gray-700 dark:text-neutral-200">
-                    时段分布
-                    <InfoTip label="时段分布口径">
-                      按每个视频在所选窗口内第一次被看到的时间归入小时；同一视频多次观看只算一次，
-                      直播与文章不计入。
-                    </InfoTip>
-                    <span className="ml-1 text-xs font-normal text-gray-400 dark:text-neutral-500">
-                      近 {viewWindowDays} 天
-                    </span>
-                  </p>
-                  <p className="hour-peak text-xs text-gray-500 dark:text-neutral-400">
-                    最爱时段{" "}
-                    <span className="font-semibold text-gray-900 dark:text-neutral-100">
-                      {formatHourWindow(peakHour)}
-                    </span>
-                    {peakHour ? ` · ${count(peakHour.views)} 个视频` : " · 窗口内还没有记录"}
-                  </p>
+                  >
+                    {/* 用不同视频数：按记录会被长视频带偏。
+                        不再画"星期分布"——周几看得多对回顾没有指导意义，"几点看得多"才有。 */}
+                    <p className="flex items-center gap-1.5 text-sm font-medium text-gray-700 dark:text-neutral-200">
+                      时段分布
+                      <InfoTip label="时段分布口径">
+                        按每个视频在所选窗口内第一次被看到的时间归入小时；同一视频多次观看只算一次，
+                        直播与文章不计入。
+                      </InfoTip>
+                      <span className="ml-1 text-xs font-normal text-gray-400 dark:text-neutral-500">
+                        近 {viewWindowDays} 天
+                      </span>
+                    </p>
+                    <p className="hour-peak text-xs text-gray-500 dark:text-neutral-400">
+                      最爱时段{" "}
+                      <span className="font-semibold text-gray-900 dark:text-neutral-100">
+                        {formatHourWindow(peakHour)}
+                      </span>
+                      {peakHour ? ` · ${count(peakHour.views)} 个视频` : " · 窗口内还没有记录"}
+                    </p>
+                  </div>
+                  <HourSlotChart values={hourSlots} labels={hourAxisLabels} highlight={peakHour} />
                 </div>
-                <HourSlotChart values={hourSlots} labels={hourAxisLabels} highlight={peakHour} />
-              </div>
 
-              <div className="mt-4 grid gap-4 lg:grid-cols-2 lg:items-start">
-                <div>
+                <div className="flex min-w-0 flex-col rounded-2xl border border-gray-100 p-4 dark:border-neutral-800">
                   <div className="mb-2 flex flex-wrap items-center gap-2">
                     <p className="text-sm font-medium text-gray-700 dark:text-neutral-200">
                       最近在看的 UP 主
@@ -1564,61 +1551,60 @@ export const Dashboard = () => {
                     ) : null}
                   </ul>
                 </div>
+              </div>
+            </Panel>
 
-                <div className="flex flex-col">
-                  <p className="text-sm font-medium text-gray-700 dark:text-neutral-200">
-                    观看报告
-                  </p>
-                  <p className="mt-1 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">
-                    把这段时间的观看记录整理成一份可保存的回顾。
-                  </p>
-
-                  {availableReportKinds.length > 0 ? (
-                    <div className="mt-3 space-y-2">
-                      {availableReportKinds.map((kind) => (
-                        <button
-                          key={kind}
-                          type="button"
-                          onClick={() => setReportKind(kind)}
-                          aria-label={`生成${REPORT_KIND_LABEL[kind]}`}
-                          className="group flex w-full items-center justify-between gap-3 rounded-lg border border-gray-200 px-3 py-2 text-left transition-colors hover:border-pink-300 hover:bg-pink-50/40 dark:border-neutral-700 dark:hover:border-pink-500/50 dark:hover:bg-pink-500/5"
-                        >
-                          <span className="flex min-w-0 items-center gap-2">
-                            <FileText className="h-4 w-4 shrink-0 text-pink-500" />
-                            <span className="min-w-0">
-                              <span className="block text-sm font-medium text-gray-700 dark:text-neutral-200">
-                                {REPORT_KIND_LABEL[kind]}
-                              </span>
-                              <span className="mt-0.5 block text-[11px] text-gray-400 dark:text-neutral-500">
-                                {kind === "year" && !reportAvailability.available.year
-                                  ? `自然年 · 目前只覆盖 ${reportAvailability.coverageDays} 天，可先预览`
-                                  : REPORT_KIND_WINDOW_LABEL[kind]}
-                              </span>
+            {/* 观看报告从观看记录统计的右栏挪出来，独立成一条横向入口，
+                周报 / 月报 / 年报生成入口不会再挤压右侧榜单。 */}
+            <Panel
+              title="观看报告"
+              loading={viewLoading && !snapshotView}
+              hint={
+                viewLoading && !snapshotView
+                  ? "正在读取观看记录…"
+                  : `已记录 ${reportAvailability.coverageDays} 天`
+              }
+            >
+              <div className="flex flex-col gap-3">
+                <p className="text-xs leading-relaxed text-gray-400 dark:text-neutral-500">
+                  把这段时间的观看记录整理成一份可保存的回顾。报告包含：观看趋势、时段分布、UP 主
+                  Top5、关注变动。
+                </p>
+                {availableReportKinds.length > 0 ? (
+                  <div className="grid gap-2 md:grid-cols-3">
+                    {availableReportKinds.map((kind) => (
+                      <button
+                        key={kind}
+                        type="button"
+                        onClick={() => setReportKind(kind)}
+                        aria-label={`生成${REPORT_KIND_LABEL[kind]}`}
+                        className="group flex w-full items-center justify-between gap-3 rounded-lg border border-gray-200 px-3 py-2 text-left transition-colors hover:border-pink-300 hover:bg-pink-50/40 dark:border-neutral-700 dark:hover:border-pink-500/50 dark:hover:bg-pink-500/5"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <FileText className="h-4 w-4 shrink-0 text-pink-500" />
+                          <span className="min-w-0">
+                            <span className="block text-sm font-medium text-gray-700 dark:text-neutral-200">
+                              {REPORT_KIND_LABEL[kind]}
+                            </span>
+                            <span className="mt-0.5 block text-[11px] text-gray-400 dark:text-neutral-500">
+                              {kind === "year" && !reportAvailability.available.year
+                                ? `自然年 · 目前只覆盖 ${reportAvailability.coverageDays} 天，可先预览`
+                                : REPORT_KIND_WINDOW_LABEL[kind]}
                             </span>
                           </span>
-                          <span className="shrink-0 rounded-full bg-pink-50 px-2.5 py-1 text-xs font-medium text-pink-600 dark:bg-pink-500/10 dark:text-pink-400">
-                            生成
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  <div className="mt-3 border-t border-gray-100 pt-3 dark:border-neutral-800">
-                    {availableReportKinds.length === 0 ? (
-                      <p className="mb-1.5 text-[11px] leading-relaxed text-gray-400 dark:text-neutral-500">
-                        周报需满 {REQUIRED_COVERAGE_DAYS.week} 天、月报满{" "}
-                        {REQUIRED_COVERAGE_DAYS.month} 天、年报满 {REQUIRED_COVERAGE_DAYS.year} 天。
-                      </p>
-                    ) : null}
-                    <p className="text-[11px] leading-relaxed text-gray-400 dark:text-neutral-500">
-                      报告包含：观看趋势、时段分布、UP 主 Top5、关注变动。
-                    </p>
-                    <p className="mt-1 text-[11px] text-gray-400 dark:text-neutral-500">
-                      已记录 {reportAvailability.coverageDays} 天
-                    </p>
+                        </span>
+                        <span className="shrink-0 rounded-full bg-pink-50 px-2.5 py-1 text-xs font-medium text-pink-600 dark:bg-pink-500/10 dark:text-pink-400">
+                          生成
+                        </span>
+                      </button>
+                    ))}
                   </div>
-                </div>
+                ) : (
+                  <p className="rounded-lg border border-dashed border-gray-200 px-3 py-2 text-xs leading-relaxed text-gray-400 dark:border-neutral-700 dark:text-neutral-500">
+                    周报需满 {REQUIRED_COVERAGE_DAYS.week} 天、月报满 {REQUIRED_COVERAGE_DAYS.month}{" "}
+                    天、年报满 {REQUIRED_COVERAGE_DAYS.year} 天。
+                  </p>
+                )}
               </div>
             </Panel>
 
