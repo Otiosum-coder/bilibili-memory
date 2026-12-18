@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  FOLLOWING_TIME_SORT_LABELS,
   buildFollowingStats,
   buildLocalNameTimeline,
   buildThirdPartyNames,
@@ -63,9 +64,7 @@ describe("resolveDisplayNameInfo", () => {
   });
 
   it("有真实名字时永远优先真名，不用第三方存档", () => {
-    const info = resolveDisplayNameInfo(
-      makeItem(1, { name: "真名", thirdPartyNames: ["旧名"] }),
-    );
+    const info = resolveDisplayNameInfo(makeItem(1, { name: "真名", thirdPartyNames: ["旧名"] }));
     expect(info.name).toBe("真名");
     expect(info.inferred).toBe(false);
   });
@@ -150,7 +149,7 @@ describe("queryFollowing - 搜索", () => {
 });
 
 describe("queryFollowing - 排序", () => {
-  it("按关注时间倒序（默认）与升序", () => {
+  it("仍关注时按关注时间倒序（默认）与升序", () => {
     const items = [
       makeItem(1, { mtime: 100 }),
       makeItem(2, { mtime: 300 }),
@@ -158,9 +157,7 @@ describe("queryFollowing - 排序", () => {
     ];
 
     expect(queryFollowing({ items }).map((item) => item.mid)).toEqual([2, 3, 1]);
-    expect(queryFollowing({ items, sort: "followed_asc" }).map((item) => item.mid)).toEqual([
-      1, 3, 2,
-    ]);
+    expect(queryFollowing({ items, sort: "time_asc" }).map((item) => item.mid)).toEqual([1, 3, 2]);
   });
 
   it("mtime 缺失时回退到首次观测时间", () => {
@@ -169,13 +166,15 @@ describe("queryFollowing - 排序", () => {
       makeItem(2, { mtime: 0, firstSeenAt: NOW }),
     ];
 
-    expect(queryFollowing({ items, sort: "followed_desc" }).map((item) => item.mid)).toEqual([2, 1]);
+    expect(queryFollowing({ items, sort: "time_desc" }).map((item) => item.mid)).toEqual([2, 1]);
     expect(followTimeOf(items[0])).toBe(NOW - 5 * DAY_MS);
   });
 
   it("按 UID 升降序", () => {
     const items = [makeItem(30), makeItem(10), makeItem(20)];
-    expect(queryFollowing({ items, sort: "uid_asc" }).map((item) => item.mid)).toEqual([10, 20, 30]);
+    expect(queryFollowing({ items, sort: "uid_asc" }).map((item) => item.mid)).toEqual([
+      10, 20, 30,
+    ]);
     expect(queryFollowing({ items, sort: "uid_desc" }).map((item) => item.mid)).toEqual([
       30, 20, 10,
     ]);
@@ -197,6 +196,104 @@ describe("queryFollowing - 排序", () => {
     ];
     const result = queryFollowing({ items, keyword: "alpha", filter: "following" });
     expect(result.map((item) => item.mid)).toEqual([1]);
+  });
+
+  it("已取关筛选默认按检测到取关的时间倒序/升序，而不是关注时间", () => {
+    const items = [
+      makeItem(1, {
+        mtime: 100,
+        status: "unfollowed",
+        unfollowedDetectedAt: NOW - DAY_MS,
+      }),
+      makeItem(2, {
+        mtime: 400,
+        status: "unfollowed",
+        unfollowedDetectedAt: NOW - 3 * DAY_MS,
+      }),
+      makeItem(3, {
+        mtime: 300,
+        status: "unfollowed",
+        unfollowedDetectedAt: NOW - 2 * DAY_MS,
+      }),
+    ];
+
+    expect(queryFollowing({ items, filter: "unfollowed" }).map((item) => item.mid)).toEqual([
+      1, 3, 2,
+    ]);
+    expect(
+      queryFollowing({ items, filter: "unfollowed", sort: "time_asc" }).map((item) => item.mid),
+    ).toEqual([2, 3, 1]);
+  });
+
+  it("已注销筛选默认按检测到注销的时间倒序/升序，而不是关注时间", () => {
+    const items = [
+      makeItem(1, { mtime: 400, status: "gone", goneDetectedAt: NOW - 3 * DAY_MS }),
+      makeItem(2, { mtime: 100, status: "gone", goneDetectedAt: NOW - DAY_MS }),
+      makeItem(3, { mtime: 300, status: "gone", goneDetectedAt: NOW - 2 * DAY_MS }),
+    ];
+
+    expect(queryFollowing({ items, filter: "gone" }).map((item) => item.mid)).toEqual([2, 3, 1]);
+    expect(
+      queryFollowing({ items, filter: "gone", sort: "time_asc" }).map((item) => item.mid),
+    ).toEqual([1, 3, 2]);
+  });
+
+  it("全部关注按卡片上显示的时间排序：关注用关注时间，取关/注销用变更时间", () => {
+    const items = [
+      makeItem(1, { mtime: Math.floor((NOW - 10 * DAY_MS) / 1000) }),
+      makeItem(2, {
+        mtime: Math.floor((NOW - 100 * DAY_MS) / 1000),
+        status: "unfollowed",
+        unfollowedDetectedAt: NOW - DAY_MS,
+      }),
+      makeItem(3, {
+        mtime: Math.floor((NOW - DAY_MS) / 1000),
+        status: "gone",
+        goneDetectedAt: NOW - 5 * DAY_MS,
+      }),
+    ];
+
+    expect(queryFollowing({ items }).map((item) => item.mid)).toEqual([2, 3, 1]);
+    expect(queryFollowing({ items, sort: "time_asc" }).map((item) => item.mid)).toEqual([1, 3, 2]);
+  });
+
+  it("历史记录缺少检测时间时回退到关注时间，不产生 NaN 排序", () => {
+    const items = [
+      makeItem(1, { mtime: 100, status: "unfollowed" }),
+      makeItem(2, { mtime: 300, status: "unfollowed" }),
+    ];
+
+    expect(
+      queryFollowing({ items, filter: "unfollowed", sort: "time_desc" }).map((item) => item.mid),
+    ).toEqual([2, 1]);
+  });
+
+  it("检测时间是 0 / NaN 或已注销缺失时都回退到关注时间，不产生坏排序", () => {
+    const items = [
+      makeItem(1, { mtime: 100, status: "unfollowed", unfollowedDetectedAt: 0 }),
+      makeItem(2, { mtime: 300, status: "unfollowed", unfollowedDetectedAt: Number.NaN }),
+      makeItem(3, { mtime: 200, status: "gone" }),
+    ];
+
+    expect(
+      queryFollowing({ items, filter: "unfollowed", sort: "time_desc" }).map((item) => item.mid),
+    ).toEqual([2, 1]);
+    expect(
+      queryFollowing({ items, filter: "gone", sort: "time_desc" }).map((item) => item.mid),
+    ).toEqual([3]);
+  });
+
+  it("时间排序文案随筛选切换，不会在已取关页还写着最近关注", () => {
+    expect(FOLLOWING_TIME_SORT_LABELS.all).toEqual({ desc: "最近变动", asc: "最早变动" });
+    expect(FOLLOWING_TIME_SORT_LABELS.following).toEqual({
+      desc: "最近关注",
+      asc: "最早关注",
+    });
+    expect(FOLLOWING_TIME_SORT_LABELS.unfollowed).toEqual({
+      desc: "最近取关",
+      asc: "最早取关",
+    });
+    expect(FOLLOWING_TIME_SORT_LABELS.gone).toEqual({ desc: "最近注销", asc: "最早注销" });
   });
 });
 

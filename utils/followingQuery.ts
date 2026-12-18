@@ -11,12 +11,7 @@ import type { FollowingItem } from "./types";
 
 export type FollowingFilter = "all" | "following" | "unfollowed" | "gone";
 
-export type FollowingSort =
-  | "followed_desc"
-  | "followed_asc"
-  | "name_asc"
-  | "uid_asc"
-  | "uid_desc";
+export type FollowingSort = "time_desc" | "time_asc" | "name_asc" | "uid_asc" | "uid_desc";
 
 export interface FollowingStats {
   total: number;
@@ -64,11 +59,17 @@ export const resolveDisplayNameInfo = (item: FollowingItem): DisplayNameInfo => 
       candidateIndex,
     };
   }
-  return { name: `UID ${item.mid}（名字未知）`, inferred: false, candidateCount: 0, candidateIndex: -1 };
+  return {
+    name: `UID ${item.mid}（名字未知）`,
+    inferred: false,
+    candidateCount: 0,
+    candidateIndex: -1,
+  };
 };
 
 /** 名字未知时的兜底展示。绝不返回空串或占位文案 */
-export const resolveDisplayName = (item: FollowingItem): string => resolveDisplayNameInfo(item).name;
+export const resolveDisplayName = (item: FollowingItem): string =>
+  resolveDisplayNameInfo(item).name;
 
 export const buildFollowingStats = (items: FollowingItem[]): FollowingStats => {
   const stats: FollowingStats = { total: 0, following: 0, unfollowed: 0, gone: 0 };
@@ -104,11 +105,7 @@ const matchKeyword = (item: FollowingItem, term: string): boolean => {
   return false;
 };
 
-const compareFollowing = (
-  a: FollowingItem,
-  b: FollowingItem,
-  sort: FollowingSort,
-): number => {
+const compareFollowing = (a: FollowingItem, b: FollowingItem, sort: FollowingSort): number => {
   switch (sort) {
     case "name_asc":
       return resolveDisplayName(a).localeCompare(resolveDisplayName(b), "zh-Hans-CN");
@@ -116,22 +113,53 @@ const compareFollowing = (
       return a.mid - b.mid;
     case "uid_desc":
       return b.mid - a.mid;
-    case "followed_asc":
-      return followTimeOf(a) - followTimeOf(b);
-    case "followed_desc":
+    case "time_asc":
+      return followingDisplayTimeOf(a) - followingDisplayTimeOf(b);
+    case "time_desc":
     default:
-      return followTimeOf(b) - followTimeOf(a);
+      return followingDisplayTimeOf(b) - followingDisplayTimeOf(a);
   }
 };
 
 /** 关注时间。mtime 缺失时回退到首次观测时间 */
 export const followTimeOf = (item: FollowingItem): number =>
-  item.mtime > 0 ? item.mtime * 1000 : item.firstSeenAt;
+  Number.isFinite(item.mtime) && item.mtime > 0
+    ? item.mtime * 1000
+    : Number.isFinite(item.firstSeenAt) && item.firstSeenAt > 0
+      ? item.firstSeenAt
+      : 0;
+
+const validTimestamp = (value: number | undefined): number | undefined =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
+
+/** 变更时间：优先有效的状态变更时间；0 / NaN 视为缺失，避免坏备份把条目排到 1970 或打乱排序 */
+export const statusChangedAt = (item: FollowingItem): number | undefined => {
+  if (item.status === "gone") return validTimestamp(item.goneDetectedAt);
+  if (item.status === "unfollowed") return validTimestamp(item.unfollowedDetectedAt);
+  return undefined;
+};
+
+/**
+ * 卡片上显示的时间：已取关/已注销显示状态变更时间，仍在关注显示关注时间。
+ *
+ * 时间排序必须用它，而不是始终用关注时间——否则「已取关」页明明按检测到取关的
+ * 时间显示卡片，列表却按很久以前的关注时间排，用户看不出谁是最新取关的。
+ */
+export const followingDisplayTimeOf = (item: FollowingItem): number =>
+  statusChangedAt(item) ?? followTimeOf(item);
+
+/** 时间排序菜单文案：排序依据就是卡片上显示的那个时间，文案随筛选切换 */
+export const FOLLOWING_TIME_SORT_LABELS: Record<FollowingFilter, { desc: string; asc: string }> = {
+  all: { desc: "最近变动", asc: "最早变动" },
+  following: { desc: "最近关注", asc: "最早关注" },
+  unfollowed: { desc: "最近取关", asc: "最早取关" },
+  gone: { desc: "最近注销", asc: "最早注销" },
+};
 
 export const queryFollowing = (input: FollowingQueryInput): FollowingItem[] => {
   const term = (input.keyword ?? "").trim().toLowerCase();
   const filter = input.filter ?? "all";
-  const sort = input.sort ?? "followed_desc";
+  const sort = input.sort ?? "time_desc";
 
   return input.items
     .filter((item) => {
@@ -250,10 +278,3 @@ export const FOLLOWING_STATUS_LABEL: Record<FollowingItem["status"], string> = {
 
 /** 已取关 / 已注销的行需要弱化显示，扫读时才能一眼分辨 */
 export const isDeemphasized = (item: FollowingItem): boolean => item.status !== "following";
-
-/** 变更时间：优先状态变更时间，最后回退到最近一次观测 */
-export const statusChangedAt = (item: FollowingItem): number | undefined => {
-  if (item.status === "gone") return item.goneDetectedAt;
-  if (item.status === "unfollowed") return item.unfollowedDetectedAt;
-  return undefined;
-};

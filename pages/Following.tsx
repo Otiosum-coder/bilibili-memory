@@ -35,6 +35,7 @@ import {
   type ThirdPartyServiceStatus,
 } from "../utils/thirdPartyNameLookup";
 import {
+  FOLLOWING_TIME_SORT_LABELS,
   FOLLOWING_STATUS_LABEL,
   buildFollowingStats,
   followTimeOf,
@@ -60,9 +61,11 @@ const isStaleLookupProgress = (progress: FormerNameLookupProgress | null): boole
 /** UP 主没写简介时的占位文案。固定文案 + 固定两行高度，保证所有卡片的行位对齐 */
 const DEFAULT_SIGN = "这个人很神秘，什么都没有写";
 
-const SORTS: Array<{ value: FollowingSort; label: string }> = [
-  { value: "followed_desc", label: "最近关注" },
-  { value: "followed_asc", label: "最早关注" },
+const sortOptionsFor = (
+  filter: FollowingFilter,
+): Array<{ value: FollowingSort; label: string }> => [
+  { value: "time_desc", label: FOLLOWING_TIME_SORT_LABELS[filter].desc },
+  { value: "time_asc", label: FOLLOWING_TIME_SORT_LABELS[filter].asc },
   { value: "name_asc", label: "按昵称" },
   { value: "uid_desc", label: "UID 大→小" },
   { value: "uid_asc", label: "UID 小→大" },
@@ -293,7 +296,7 @@ export const Following = () => {
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState("");
   const [filter, setFilter] = useState<FollowingFilter>("all");
-  const [sort, setSort] = useState<FollowingSort>("followed_desc");
+  const [sort, setSort] = useState<FollowingSort>("time_desc");
   const [currentPage, setCurrentPage] = useState(1);
   const [syncing, setSyncing] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
@@ -483,6 +486,8 @@ export const Following = () => {
     () => queryFollowing({ items, keyword, filter, sort }),
     [items, keyword, filter, sort],
   );
+
+  const sortOptions = useMemo(() => sortOptionsFor(filter), [filter]);
 
   const page = useMemo(
     () => paginateFollowing(filtered, currentPage, PAGE_SIZE),
@@ -808,7 +813,7 @@ export const Following = () => {
 
               <SortMenu
                 value={sort}
-                options={SORTS.map((option) => ({ value: option.value, label: option.label }))}
+                options={sortOptions}
                 onChange={(value) => {
                   setSort(value);
                   setCurrentPage(1);

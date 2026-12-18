@@ -50,7 +50,9 @@ import {
   SOURCES,
   buildSnapshotRows,
   copyBvid,
-  getArchiveDisplayTime,
+  sortCollectionArchives,
+  sortVanishArchiveItems,
+  type VanishArchiveSort,
 } from "../components/vanished/archiveModel";
 import {
   CollectionArchiveCard,
@@ -58,6 +60,7 @@ import {
   snapshotAsFollowing,
 } from "../components/vanished/followingArchiveCards";
 import { PLACEHOLDER_COVER_PATH } from "../utils/imageUrl";
+import { resolveDisplayNameInfo } from "../utils/followingQuery";
 import {
   VANISH_ARCHIVE_REASON_LABEL,
   VANISH_KIND_LABEL,
@@ -91,11 +94,9 @@ const VANISH_PAGE_SIZE = 48;
  */
 const DELETE_CONFIRM_WAIT_SECONDS = 5;
 
-type SortKey = "pubtime_desc" | "pubtime_asc" | "vanished_desc" | "vanished_asc" | "title_asc";
-
-const SORTS: Array<{ key: SortKey; label: string }> = [
-  { key: "pubtime_desc", label: "发布时间 新→旧" },
-  { key: "pubtime_asc", label: "发布时间 旧→新" },
+const SORTS: Array<{ key: VanishArchiveSort; label: string }> = [
+  { key: "pubtime_desc", label: "时间 新→旧" },
+  { key: "pubtime_asc", label: "时间 旧→新" },
   { key: "vanished_desc", label: "最近消失" },
   { key: "vanished_asc", label: "最早消失" },
   { key: "title_asc", label: "标题 A→Z" },
@@ -154,7 +155,7 @@ const Vanished = () => {
   // 「全部」视图会同时渲染关注卡片与视频卡片（两套排版），已移除；默认只看收藏夹。
   const [source, setSource] = useState<VanishArchiveSource>("favorites");
   const [reason, setReason] = useState<VanishArchiveReason | "all">("all");
-  const [sort, setSort] = useState<SortKey>("pubtime_desc");
+  const [sort, setSort] = useState<VanishArchiveSort>("pubtime_desc");
   /** 自定义排序下拉：原生 select 的菜单样式在不同浏览器里差异太大 */
   const initialSourcePickedRef = useRef(false);
   /** 档案快照里没有对应关注记录时，名字切换只在本地生效（key = 档案 id） */
@@ -264,6 +265,19 @@ const Vanished = () => {
   const followingByMid = useMemo(
     () => new Map(following.map((item) => [item.mid, item])),
     [following],
+  );
+
+  /** 标题排序用卡片上实际显示的名字：关注类可能是实时档案/快照解析出的昵称，不只是归档时的 title */
+  const archiveTitleForSort = useCallback(
+    (item: VanishArchiveItem): string => {
+      if (item.kind === "following") {
+        const source = followingByMid.get(Number(item.sourceId)) ?? snapshotAsFollowing(item);
+        if (source) return resolveDisplayNameInfo(source).name;
+        return item.title?.trim() || `UID ${item.sourceId}（名字未知）`;
+      }
+      return item.title?.trim() || "（标题未知）";
+    },
+    [followingByMid],
   );
 
   /** 收藏夹 id → 名称：档案按「收藏夹 + 视频」存条目，同一条 BV 在多个夹子里会出现多条 */
@@ -419,36 +433,10 @@ const Vanished = () => {
   const filtered = useMemo(() => {
     const filter: VanishArchiveFilter = { keyword, source, reason };
     const result = queryVanishArchive(archive, filter);
-    // 卡片显示的是"内容自身时间"（发布时间 → 收藏时间），排序就必须用它；
+    // 卡片显示的是"内容自身时间"（发布时间 → 收藏时间），默认排序就用它；
     // 之前默认按 vanishedAt 排，而批量归档的 vanishedAt 几乎相同，看起来就是乱序。
-    const displayTimeOf = (item: VanishArchiveItem) => getArchiveDisplayTime(item)?.at ?? 0;
-    const byDisplayTime = (a: VanishArchiveItem, b: VanishArchiveItem, asc: boolean) => {
-      const ta = displayTimeOf(a);
-      const tb = displayTimeOf(b);
-      if (ta === 0 && tb === 0) return b.vanishedAt - a.vanishedAt;
-      if (ta === 0) return 1;
-      if (tb === 0) return -1;
-      return asc ? ta - tb : tb - ta;
-    };
-
-    if (sort === "pubtime_desc") {
-      return result.slice().sort((a, b) => byDisplayTime(a, b, false));
-    }
-    if (sort === "pubtime_asc") {
-      return result.slice().sort((a, b) => byDisplayTime(a, b, true));
-    }
-    if (sort === "vanished_asc") {
-      return result
-        .slice()
-        .sort((a, b) => a.vanishedAt - b.vanishedAt || byDisplayTime(a, b, false));
-    }
-    if (sort === "title_asc") {
-      return result
-        .slice()
-        .sort((a, b) => (a.title || a.sourceId).localeCompare(b.title || b.sourceId, "zh-CN"));
-    }
-    return result.slice().sort((a, b) => b.vanishedAt - a.vanishedAt || byDisplayTime(a, b, false));
-  }, [archive, keyword, reason, sort, source]);
+    return sortVanishArchiveItems(result, sort, archiveTitleForSort);
+  }, [archive, archiveTitleForSort, keyword, reason, sort, source]);
 
   const visible = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
 
@@ -461,14 +449,16 @@ const Vanished = () => {
     // 合集级档案没有「UP 删除/其他原因」这类视频原因，原因筛选时不混进来。
     if (source !== "collections" || reason !== "all") return [];
     const needle = keyword.trim().toLowerCase();
-    if (!needle) return collectionArchives;
-    return collectionArchives.filter((item) => {
-      const haystack = [item.title, item.upper?.name, String(item.id), item.intro]
-        .join(" ")
-        .toLowerCase();
-      return haystack.includes(needle);
-    });
-  }, [collectionArchives, keyword, reason, source]);
+    const matched = !needle
+      ? collectionArchives
+      : collectionArchives.filter((item) => {
+          const haystack = [item.title, item.upper?.name, String(item.id), item.intro]
+            .join(" ")
+            .toLowerCase();
+          return haystack.includes(needle);
+        });
+    return sortCollectionArchives(matched, sort);
+  }, [collectionArchives, keyword, reason, sort, source]);
 
   const hasCollectionArchives = collectionArchives.length > 0;
   const visibleArchiveCount = collectionArchiveVisible.length;

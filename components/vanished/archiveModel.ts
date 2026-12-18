@@ -2,6 +2,7 @@ import toast from "react-hot-toast";
 import { formatInteractionDuration } from "../../utils/interactionQuery";
 import { formatDateTimeMinutes } from "../../utils/format";
 import type {
+  CollectionArchive,
   VanishArchiveItem,
   VanishArchiveReason,
   VanishArchiveSource,
@@ -86,6 +87,81 @@ export const getArchiveDisplayTime = (
     return { at: favTime * 1000, label: "收藏时间" };
   }
   return null;
+};
+
+export type VanishArchiveSort =
+  "pubtime_desc" | "pubtime_asc" | "vanished_desc" | "vanished_asc" | "title_asc";
+
+/** 排序用的显示标题。默认与卡片显示一致：空标题不再拿隐藏的 sourceId 插进 A-Z 中间 */
+export type VanishArchiveTitleOf = (item: VanishArchiveItem) => string;
+
+const defaultArchiveTitleOf: VanishArchiveTitleOf = (item) =>
+  item.title?.trim() ||
+  (item.kind === "following" ? `UID ${item.sourceId}（名字未知）` : "（标题未知）");
+
+const compareByDisplayTime = (
+  a: VanishArchiveItem,
+  b: VanishArchiveItem,
+  ascending: boolean,
+): number => {
+  const ta = getArchiveDisplayTime(a)?.at ?? 0;
+  const tb = getArchiveDisplayTime(b)?.at ?? 0;
+  // 两边都没有内容时间（例如关注类档案）时退回归档时间，方向仍跟随用户选择，
+  // 否则「发布时间 旧→新」在关注类列表里会看起来完全不起作用。
+  if (ta === 0 && tb === 0) {
+    return ascending ? a.vanishedAt - b.vanishedAt : b.vanishedAt - a.vanishedAt;
+  }
+  // 时间未知的条目永远沉底，不参与"最新/最旧"的竞争
+  if (ta === 0) return 1;
+  if (tb === 0) return -1;
+  return ascending ? ta - tb : tb - ta;
+};
+
+/** 消失档案（视频/关注/互动条目）排序，不改动入参。标题排序可传入与卡片一致的显示名解析器 */
+export const sortVanishArchiveItems = (
+  items: VanishArchiveItem[],
+  sort: VanishArchiveSort,
+  titleOf: VanishArchiveTitleOf = defaultArchiveTitleOf,
+): VanishArchiveItem[] => {
+  const list = items.slice();
+  switch (sort) {
+    case "pubtime_desc":
+      return list.sort((a, b) => compareByDisplayTime(a, b, false));
+    case "pubtime_asc":
+      return list.sort((a, b) => compareByDisplayTime(a, b, true));
+    case "vanished_asc":
+      return list.sort((a, b) => a.vanishedAt - b.vanishedAt || compareByDisplayTime(a, b, true));
+    case "title_asc":
+      return list.sort((a, b) => {
+        const primary = titleOf(a).localeCompare(titleOf(b), "zh-CN");
+        return primary !== 0 ? primary : a.sourceId.localeCompare(b.sourceId);
+      });
+    case "vanished_desc":
+    default:
+      return list.sort((a, b) => b.vanishedAt - a.vanishedAt || compareByDisplayTime(a, b, false));
+  }
+};
+
+/**
+ * 合集档案壳（整个合集消失）排序。
+ *
+ * 卡片上显示的是归档时间（`archivedAt`），所以所有时间排序都按它排；
+ * 以前这块列表始终按归档时间倒序，切换排序菜单只影响下面的视频条目，看起来像排序失效。
+ */
+export const sortCollectionArchives = (
+  items: CollectionArchive[],
+  sort: VanishArchiveSort,
+): CollectionArchive[] => {
+  const list = items.slice();
+  if (sort === "title_asc") {
+    return list.sort((a, b) =>
+      (a.title?.trim() || `合集 ${a.id}`).localeCompare(b.title?.trim() || `合集 ${b.id}`, "zh-CN"),
+    );
+  }
+  const ascending = sort === "pubtime_asc" || sort === "vanished_asc";
+  return list.sort((a, b) =>
+    ascending ? a.archivedAt - b.archivedAt : b.archivedAt - a.archivedAt,
+  );
 };
 
 /**
