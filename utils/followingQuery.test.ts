@@ -238,7 +238,7 @@ describe("queryFollowing - 排序", () => {
     ).toEqual([1, 3, 2]);
   });
 
-  it("全部关注按卡片上显示的时间排序：关注用关注时间，取关/注销用变更时间", () => {
+  it("全部关注按关注时间排序，不被最近取关/注销的检测时间挤到前面", () => {
     const items = [
       makeItem(1, { mtime: Math.floor((NOW - 10 * DAY_MS) / 1000) }),
       makeItem(2, {
@@ -253,8 +253,8 @@ describe("queryFollowing - 排序", () => {
       }),
     ];
 
-    expect(queryFollowing({ items }).map((item) => item.mid)).toEqual([2, 3, 1]);
-    expect(queryFollowing({ items, sort: "time_asc" }).map((item) => item.mid)).toEqual([1, 3, 2]);
+    expect(queryFollowing({ items }).map((item) => item.mid)).toEqual([3, 1, 2]);
+    expect(queryFollowing({ items, sort: "time_asc" }).map((item) => item.mid)).toEqual([2, 1, 3]);
   });
 
   it("历史记录缺少检测时间时回退到关注时间，不产生 NaN 排序", () => {
@@ -284,7 +284,7 @@ describe("queryFollowing - 排序", () => {
   });
 
   it("时间排序文案随筛选切换，不会在已取关页还写着最近关注", () => {
-    expect(FOLLOWING_TIME_SORT_LABELS.all).toEqual({ desc: "最近变动", asc: "最早变动" });
+    expect(FOLLOWING_TIME_SORT_LABELS.all).toEqual({ desc: "最近关注", asc: "最早关注" });
     expect(FOLLOWING_TIME_SORT_LABELS.following).toEqual({
       desc: "最近关注",
       asc: "最早关注",

@@ -105,7 +105,12 @@ const matchKeyword = (item: FollowingItem, term: string): boolean => {
   return false;
 };
 
-const compareFollowing = (a: FollowingItem, b: FollowingItem, sort: FollowingSort): number => {
+const compareFollowing = (
+  a: FollowingItem,
+  b: FollowingItem,
+  sort: FollowingSort,
+  filter: FollowingFilter,
+): number => {
   switch (sort) {
     case "name_asc":
       return resolveDisplayName(a).localeCompare(resolveDisplayName(b), "zh-Hans-CN");
@@ -114,10 +119,10 @@ const compareFollowing = (a: FollowingItem, b: FollowingItem, sort: FollowingSor
     case "uid_desc":
       return b.mid - a.mid;
     case "time_asc":
-      return followingDisplayTimeOf(a) - followingDisplayTimeOf(b);
+      return followingSortTimeOf(a, filter) - followingSortTimeOf(b, filter);
     case "time_desc":
     default:
-      return followingDisplayTimeOf(b) - followingDisplayTimeOf(a);
+      return followingSortTimeOf(b, filter) - followingSortTimeOf(a, filter);
   }
 };
 
@@ -140,17 +145,22 @@ export const statusChangedAt = (item: FollowingItem): number | undefined => {
 };
 
 /**
- * 卡片上显示的时间：已取关/已注销显示状态变更时间，仍在关注显示关注时间。
+ * 时间排序依据：全部关注 / 仍关注按关注时间排；
+ * 已取关 / 已注销按各自的检测时间排（缺失时回退到关注时间）。
  *
- * 时间排序必须用它，而不是始终用关注时间——否则「已取关」页明明按检测到取关的
- * 时间显示卡片，列表却按很久以前的关注时间排，用户看不出谁是最新取关的。
+ * 全部关注不参与混合时间排序：那会让最近取关 / 注销的账号挤到最前面，
+ * 把仍在关注的人压到后面；主列表仍应按关注时间阅读。
  */
-export const followingDisplayTimeOf = (item: FollowingItem): number =>
-  statusChangedAt(item) ?? followTimeOf(item);
+export const followingSortTimeOf = (item: FollowingItem, filter: FollowingFilter): number => {
+  if (filter === "unfollowed" || filter === "gone") {
+    return statusChangedAt(item) ?? followTimeOf(item);
+  }
+  return followTimeOf(item);
+};
 
 /** 时间排序菜单文案：排序依据就是卡片上显示的那个时间，文案随筛选切换 */
 export const FOLLOWING_TIME_SORT_LABELS: Record<FollowingFilter, { desc: string; asc: string }> = {
-  all: { desc: "最近变动", asc: "最早变动" },
+  all: { desc: "最近关注", asc: "最早关注" },
   following: { desc: "最近关注", asc: "最早关注" },
   unfollowed: { desc: "最近取关", asc: "最早取关" },
   gone: { desc: "最近注销", asc: "最早注销" },
@@ -168,7 +178,7 @@ export const queryFollowing = (input: FollowingQueryInput): FollowingItem[] => {
       if (filter === "gone" && item.status !== "gone") return false;
       return matchKeyword(item, term);
     })
-    .sort((a, b) => compareFollowing(a, b, sort));
+    .sort((a, b) => compareFollowing(a, b, sort, filter));
 };
 
 export interface FollowingPage<T> {
