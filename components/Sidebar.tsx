@@ -18,7 +18,6 @@ import { UserInfo } from "./UserInfo";
 import ExpandableMenu from "./ExpandableMenu";
 import { ProjectInfoModal } from "./ProjectInfoModal";
 import {
-  UPDATE_HISTORY,
   HIDE_USER_INFO,
   HIDDEN_MENUS,
   SIDEBAR_MENU_ORDER,
@@ -102,7 +101,7 @@ export const HIDEABLE_MENU_TITLES: string[] = SIDEBAR_MENU_TITLES.filter(
 export const Sidebar = () => {
   const location = useLocation();
 
-  const [version, setVersion] = useState<string>(UPDATE_HISTORY[0]?.version || "");
+  const [version, setVersion] = useState<string>("");
   const [hideUserInfo, setHideUserInfo] = useState(false);
   const [hiddenMenus, setHiddenMenus] = useState<string[]>([]);
   const [menuOrder, setMenuOrder] = useState<string[]>([]);
@@ -110,6 +109,11 @@ export const Sidebar = () => {
   const [showProjectCard, setShowProjectCard] = useState(false);
 
   useEffect(() => {
+    // 版本号直接读扩展 manifest，避免更新日志忘了补新版本时侧栏一直显示旧版本号
+    const manifest = browser?.runtime?.getManifest?.();
+    if (manifest?.version) {
+      setVersion(manifest.version);
+    }
     getStorageValue(HIDE_USER_INFO, false).then(setHideUserInfo);
     getStorageValue<string[]>(HIDDEN_MENUS, []).then((menus) => {
       // 菜单改名后，把旧标题的隐藏状态迁移到新标题，否则隐藏设置会静默失效。
