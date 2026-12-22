@@ -1,9 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
-import { CheckSquare, Heart, Info, RefreshCw, Square, ThumbsUp } from "lucide-react";
+import { CheckSquare, Heart, RefreshCw, Square, ThumbsUp } from "lucide-react";
 import { Pagination } from "../components/Pagination";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { CountBadge } from "../components/CountBadge";
 import { FilterListItem } from "../components/FilterListItem";
+import { FilterBar } from "../components/FilterBar";
+import { FloatingActionBar } from "../components/FloatingActionBar";
+import {
+  SidebarFooter,
+  SidebarHeader,
+  SidebarIconButton,
+  SidebarInfoPopover,
+  SidebarShell,
+} from "../components/PageSidebar";
 import {
   SEARCH_INPUT_FIELD_CLASS,
   SEARCH_INPUT_PILL_CLASS,
@@ -440,50 +450,33 @@ const Interactions = () => {
   return (
     <div className="ui-glass-scope flex h-screen">
       {/* 左侧：类型切换放在这里（用户一开始没找到顶部的 tab，左侧才是本仓库的惯例位置） */}
-      <aside className="ui-glass-rail flex w-64 shrink-0 flex-col border-r border-gray-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="flex items-center justify-between gap-3 border-b border-gray-200 p-4 dark:border-neutral-800">
-          <h2 className="flex min-w-0 items-center gap-2 text-lg font-bold text-gray-900 dark:text-neutral-100">
-            <Heart className="h-5 w-5 shrink-0 text-pink-500" />
-            <span className="truncate">互动记录</span>
-          </h2>
-          <div className="flex shrink-0 items-center gap-1">
-            <details className="group relative">
-              <summary
-                aria-label="关于互动记录"
-                title="关于互动记录"
-                className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-gray-100 hover:text-pink-500 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-pink-400 [&::-webkit-details-marker]:hidden"
-              >
-                <Info className="h-4 w-4" aria-hidden="true" />
-              </summary>
-              <div className="absolute left-0 top-full z-30 mt-2 w-72 max-w-[calc(100vw-3rem)] rounded-xl border border-gray-200 bg-white p-4 text-xs font-normal leading-relaxed text-gray-600 shadow-xl dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
-                <p className="font-medium text-gray-800 dark:text-neutral-100">
-                  B 站只展示最近 20 条，已记录的点赞和投币会保留在本地。
-                </p>
-                <p className="mt-2">
-                  <strong>点赞：</strong>
-                  没有实际点赞时间，首次同步的记录标为「早期」，之后显示本地首次记录日期。
-                </p>
-                <p className="mt-2">
-                  <strong>投币：</strong>
-                  优先显示实际投币时间，缺失时使用本地首次记录日期。
-                </p>
-                <p className="mt-2">
-                  日期排序以右下角的日期为准。左上角是互动类型，右上角是异常状态，无法确认时标为「未判定」。悬停可查看更多信息。
-                </p>
-              </div>
-            </details>
-            <button
-              type="button"
-              title="立即同步点赞与投币记录"
-              aria-label="立即同步点赞与投币记录"
-              onClick={handleSync}
-              disabled={syncing}
-              className="shrink-0 rounded-md p-2 text-gray-500 transition-colors hover:bg-gray-100 hover:text-pink-500 disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-pink-400"
-            >
-              <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
-            </button>
-          </div>
-        </div>
+      <SidebarShell>
+        <SidebarHeader icon={<Heart className="h-5 w-5 shrink-0 text-pink-500" />} title="互动记录">
+          <SidebarInfoPopover label="关于互动记录">
+            <p className="font-medium text-gray-800 dark:text-neutral-100">
+              B 站只展示最近 20 条，已记录的点赞和投币会保留在本地。
+            </p>
+            <p className="mt-2">
+              <strong>点赞：</strong>
+              没有实际点赞时间，首次同步的记录标为「早期」，之后显示本地首次记录日期。
+            </p>
+            <p className="mt-2">
+              <strong>投币：</strong>
+              优先显示实际投币时间，缺失时使用本地首次记录日期。
+            </p>
+            <p className="mt-2">
+              日期排序以右下角的日期为准。左上角是互动类型，右上角是异常状态，无法确认时标为「未判定」。悬停可查看更多信息。
+            </p>
+          </SidebarInfoPopover>
+          <SidebarIconButton
+            label="立即同步点赞与投币记录"
+            title="立即同步点赞与投币记录"
+            onClick={() => void handleSync()}
+            disabled={syncing}
+          >
+            <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
+          </SidebarIconButton>
+        </SidebarHeader>
 
         <nav className="flex-1 overflow-y-auto p-2">
           {items.length === 0 ? (
@@ -541,7 +534,7 @@ const Interactions = () => {
           )}
         </nav>
 
-        <div className="border-t border-gray-200 p-3 text-xs leading-relaxed text-gray-400 dark:border-neutral-800 dark:text-neutral-500">
+        <SidebarFooter>
           <p>
             {lastSyncAt ? `上次同步 ${formatDateTimeMinutes(lastSyncAt)}` : "尚未同步过"}
             {progress?.trigger === "page" ? "（主页访问补抓）" : ""}
@@ -549,18 +542,18 @@ const Interactions = () => {
           {syncHealth ? (
             <p className="mt-1 text-amber-500 dark:text-amber-400">{syncHealth}</p>
           ) : null}
-        </div>
-      </aside>
+        </SidebarFooter>
+      </SidebarShell>
 
       {/* 主区域 */}
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1500px] px-6 py-5 lg:px-10">
-          <div className="ui-filter-bar mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 2xl:flex-row 2xl:items-center">
+          <FilterBar className="2xl:flex-row 2xl:items-center">
             <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
               {INTERACTION_TYPE_LABEL[type]}
-              <span className="whitespace-nowrap rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
+              <CountBadge>
                 {activeFilterLabel} {formatCount(filtered.length)} 个视频
-              </span>
+              </CountBadge>
             </h1>
 
             <div className="flex flex-wrap items-center gap-3">
@@ -607,7 +600,7 @@ const Interactions = () => {
                 {syncing ? "同步中…" : "立即同步"}
               </button>
             </div>
-          </div>
+          </FilterBar>
 
           {/* 「未判定」的核查进度。只在真的有未判定条目时出现——
               没有这一条时，用户看到「未判定」会以为功能卡死了 */}
@@ -690,39 +683,37 @@ const Interactions = () => {
 
       {/* 管理模式的操作条吸附在底部 */}
       {managing ? (
-        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-6">
-          <div className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white px-4 py-2.5 shadow-lg dark:border-neutral-700 dark:bg-neutral-900">
-            <button
-              type="button"
-              onClick={() =>
-                setSelected(
-                  page.items.length > 0 && page.items.every((entry) => selected.includes(entry.id))
-                    ? []
-                    : page.items.map((entry) => entry.id),
-                )
-              }
-              className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-gray-700 transition-colors hover:bg-gray-50 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
-            >
-              {page.items.length > 0 && page.items.every((entry) => selected.includes(entry.id)) ? (
-                <CheckSquare className="h-4 w-4" />
-              ) : (
-                <Square className="h-4 w-4" />
-              )}
-              全选本页（{page.items.length}）
-            </button>
-            <p className="text-sm text-gray-600 dark:text-neutral-300">
-              已选 <span className="font-semibold tabular-nums">{selected.length}</span> 条
-            </p>
-            <button
-              type="button"
-              onClick={() => setDeletePending(items.filter((entry) => selected.includes(entry.id)))}
-              disabled={selected.length === 0 || isDeleting}
-              className="rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-500/30 dark:text-red-400 dark:hover:bg-red-500/10"
-            >
-              {isDeleting ? "删除中…" : "删除所选"}
-            </button>
-          </div>
-        </div>
+        <FloatingActionBar>
+          <button
+            type="button"
+            onClick={() =>
+              setSelected(
+                page.items.length > 0 && page.items.every((entry) => selected.includes(entry.id))
+                  ? []
+                  : page.items.map((entry) => entry.id),
+              )
+            }
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-gray-700 transition-colors hover:bg-gray-50 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
+          >
+            {page.items.length > 0 && page.items.every((entry) => selected.includes(entry.id)) ? (
+              <CheckSquare className="h-4 w-4" />
+            ) : (
+              <Square className="h-4 w-4" />
+            )}
+            全选本页（{page.items.length}）
+          </button>
+          <p className="text-sm text-gray-600 dark:text-neutral-300">
+            已选 <span className="font-semibold tabular-nums">{selected.length}</span> 条
+          </p>
+          <button
+            type="button"
+            onClick={() => setDeletePending(items.filter((entry) => selected.includes(entry.id)))}
+            disabled={selected.length === 0 || isDeleting}
+            className="rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-500/30 dark:text-red-400 dark:hover:bg-red-500/10"
+          >
+            {isDeleting ? "删除中…" : "删除所选"}
+          </button>
+        </FloatingActionBar>
       ) : null}
 
       {/* 删除确认。必须说清"仍在列表里的条目会被下次同步抓回来"，

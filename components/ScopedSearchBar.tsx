@@ -8,11 +8,6 @@ const SCOPE_OPTIONS: Array<{ value: SearchScope; label: string }> = [
   { value: "all", label: "全部内容" },
 ];
 
-export const SEARCH_SCOPE_LABEL: Record<SearchScope, string> = {
-  current: "当前内容",
-  all: "全部内容",
-};
-
 interface ScopedSearchBarProps {
   scope: SearchScope;
   onScopeChange: (scope: SearchScope) => void;
@@ -41,7 +36,8 @@ export const ScopedSearchBar = ({
 }: ScopedSearchBarProps) => {
   const [open, setOpen] = useState(false);
   const menuId = useId();
-  const selectedLabel = SEARCH_SCOPE_LABEL[scope];
+  const selectedLabel =
+    SCOPE_OPTIONS.find((option) => option.value === scope)?.label ?? SCOPE_OPTIONS[0].label;
 
   const handleClear = () => {
     if (onClear) onClear();

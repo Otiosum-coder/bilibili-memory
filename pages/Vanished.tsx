@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ExternalLink,
   Inbox,
-  Info,
   Layers,
   LayoutGrid,
   List,
@@ -37,6 +36,16 @@ import {
 import { isInvalidatedResource } from "../utils/favVanishedDiff";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Modal } from "../components/Modal";
+import { CountBadge } from "../components/CountBadge";
+import { FilterBar } from "../components/FilterBar";
+import { FloatingActionBar } from "../components/FloatingActionBar";
+import {
+  SidebarFooter,
+  SidebarHeader,
+  SidebarIconButton,
+  SidebarInfoPopover,
+  SidebarShell,
+} from "../components/PageSidebar";
 import { formatDate, formatDateTimeMinutes } from "../utils/format";
 import { ScopedSearchBar, type SearchScope } from "../components/ScopedSearchBar";
 import { FilterListItem } from "../components/FilterListItem";
@@ -710,45 +719,27 @@ const Vanished = () => {
   return (
     <div className="ui-glass-scope flex h-screen">
       {/* 左侧筛选栏：本仓库的惯例位置，与其他页面一致 */}
-      <aside className="ui-glass-rail flex w-64 shrink-0 flex-col border-r border-gray-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="flex items-center justify-between gap-3 border-b border-gray-200 p-4 dark:border-neutral-800">
-          <h2 className="flex min-w-0 items-center gap-2 text-lg font-bold text-gray-900 dark:text-neutral-100">
-            <Trash2 className="h-5 w-5 shrink-0 text-pink-500" />
-            <span className="truncate">消失档案</span>
-          </h2>
-          <div className="flex shrink-0 items-center gap-1">
-            <details className="group relative">
-              <summary
-                aria-label="关于消失档案"
-                title="关于消失档案"
-                className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-gray-100 hover:text-pink-500 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-pink-400 [&::-webkit-details-marker]:hidden"
-              >
-                <Info className="h-4 w-4" aria-hidden="true" />
-              </summary>
-              <div className="absolute left-0 top-full z-30 mt-2 w-72 max-w-[calc(100vw-3rem)] rounded-xl border border-gray-200 bg-white p-4 text-xs font-normal leading-relaxed text-gray-600 shadow-xl dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
-                <p className="font-medium text-gray-800 dark:text-neutral-100">
-                  消失档案保留内容消失后的快照，以及关注账号的取关、注销和改名记录。
-                </p>
-                <p className="mt-2">
-                  使用「恢复」可将快照写回原页面，档案条目仍会保留。图片字节只有「本地目录备份」会一起保存。
-                </p>
-                <p className="mt-2">
-                  「未证实」表示 B
-                  站没有明确删除标记，内容可能仍可访问。改名记录也可能对应仍在关注的账号。
-                </p>
-              </div>
-            </details>
-            <button
-              type="button"
-              title="重新读取档案"
-              aria-label="重新读取档案"
-              onClick={() => void load()}
-              className="shrink-0 rounded-md p-2 text-gray-500 transition-colors hover:bg-gray-100 hover:text-pink-500 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-pink-400"
-            >
-              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-            </button>
-          </div>
-        </div>
+      <SidebarShell>
+        <SidebarHeader
+          icon={<Trash2 className="h-5 w-5 shrink-0 text-pink-500" />}
+          title="消失档案"
+        >
+          <SidebarInfoPopover label="关于消失档案">
+            <p className="font-medium text-gray-800 dark:text-neutral-100">
+              消失档案保留内容消失后的快照，以及关注账号的取关、注销和改名记录。
+            </p>
+            <p className="mt-2">
+              使用「恢复」可将快照写回原页面，档案条目仍会保留。图片字节只有「本地目录备份」会一起保存。
+            </p>
+            <p className="mt-2">
+              「未证实」表示 B
+              站没有明确删除标记，内容可能仍可访问。改名记录也可能对应仍在关注的账号。
+            </p>
+          </SidebarInfoPopover>
+          <SidebarIconButton label="重新读取档案" title="重新读取档案" onClick={() => void load()}>
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+          </SidebarIconButton>
+        </SidebarHeader>
 
         <nav className="flex-1 overflow-y-auto p-2">
           <p className="px-3 pb-1 pt-2 text-xs font-medium text-gray-400 dark:text-neutral-500">
@@ -868,20 +859,18 @@ const Vanished = () => {
           </div>
         </nav>
 
-        <div className="border-t border-gray-200 p-3 text-xs leading-relaxed text-gray-400 dark:border-neutral-800 dark:text-neutral-500">
+        <SidebarFooter>
           <p>内容消失或关注账号状态变化时保留记录，可随时恢复内容快照。</p>
           <p className="mt-1">条目只增不删，已默认纳入「数据备份」。</p>
-        </div>
-      </aside>
+        </SidebarFooter>
+      </SidebarShell>
 
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1500px] px-6 py-5 lg:px-10">
-          <div className="ui-filter-bar mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm md:flex-row md:items-center dark:border-neutral-800 dark:bg-neutral-900">
+          <FilterBar className="md:flex-row md:items-center">
             <h1 className="flex min-w-0 items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
               <span className="truncate">{activeViewLabel}</span>
-              <span className="whitespace-nowrap rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
-                {sourceTotal} 条
-              </span>
+              <CountBadge>{sourceTotal} 条</CountBadge>
             </h1>
 
             <div className="flex flex-wrap items-center gap-3">
@@ -925,7 +914,7 @@ const Vanished = () => {
                 </button>
               ) : null}
             </div>
-          </div>
+          </FilterBar>
           {loading ? (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-5">
               {Array.from({ length: 8 }).map((_, index) => (
@@ -1061,42 +1050,40 @@ const Vanished = () => {
 
       {/* 管理模式的操作条吸附在底部，长列表里不用上下找按钮 */}
       {managing ? (
-        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-30 flex justify-center px-6">
-          <div className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-xl border border-gray-200 bg-white px-4 py-2.5 shadow-lg dark:border-neutral-700 dark:bg-neutral-900">
-            <button
-              type="button"
-              onClick={() => setSelected(allVisibleSelected ? [] : visible.map((item) => item.id))}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-gray-700 transition-colors hover:bg-gray-50 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
-            >
-              {allVisibleSelected ? (
-                <CheckSquare className="h-4 w-4" />
-              ) : (
-                <Square className="h-4 w-4" />
-              )}
-              {allVisibleSelected ? "取消全选" : `全选本页（${visible.length}）`}
-            </button>
-            <p className="text-sm text-gray-600 dark:text-neutral-300">
-              已选 <span className="font-semibold tabular-nums">{selected.length}</span> 条
-            </p>
-            <button
-              type="button"
-              onClick={() => void handleRestoreSelected()}
-              disabled={selected.length === 0 || isRestoring || isDeleting}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-pink-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-pink-700 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <RotateCcw className="h-4 w-4" />
-              {isRestoring ? "恢复中…" : "恢复到原页面"}
-            </button>
-            <button
-              type="button"
-              onClick={() => setDeleteConfirm(archive.filter((item) => selected.includes(item.id)))}
-              disabled={selected.length === 0 || isDeleting || isRestoring}
-              className="rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-500/30 dark:text-red-400 dark:hover:bg-red-500/10"
-            >
-              {isDeleting ? "删除中…" : "删除所选"}
-            </button>
-          </div>
-        </div>
+        <FloatingActionBar>
+          <button
+            type="button"
+            onClick={() => setSelected(allVisibleSelected ? [] : visible.map((item) => item.id))}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-sm text-gray-700 transition-colors hover:bg-gray-50 dark:border-neutral-700 dark:text-neutral-200 dark:hover:bg-neutral-800"
+          >
+            {allVisibleSelected ? (
+              <CheckSquare className="h-4 w-4" />
+            ) : (
+              <Square className="h-4 w-4" />
+            )}
+            {allVisibleSelected ? "取消全选" : `全选本页（${visible.length}）`}
+          </button>
+          <p className="text-sm text-gray-600 dark:text-neutral-300">
+            已选 <span className="font-semibold tabular-nums">{selected.length}</span> 条
+          </p>
+          <button
+            type="button"
+            onClick={() => void handleRestoreSelected()}
+            disabled={selected.length === 0 || isRestoring || isDeleting}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-pink-600 px-3 py-1.5 text-sm font-medium text-white transition-colors hover:bg-pink-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <RotateCcw className="h-4 w-4" />
+            {isRestoring ? "恢复中…" : "恢复到原页面"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setDeleteConfirm(archive.filter((item) => selected.includes(item.id)))}
+            disabled={selected.length === 0 || isDeleting || isRestoring}
+            className="rounded-lg border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-500/30 dark:text-red-400 dark:hover:bg-red-500/10"
+          >
+            {isDeleting ? "删除中…" : "删除所选"}
+          </button>
+        </FloatingActionBar>
       ) : null}
 
       {/* 删除二次确认。档案是内容消失后的唯一副本，一次误点就是永久损失，

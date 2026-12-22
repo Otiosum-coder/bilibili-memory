@@ -26,6 +26,8 @@ import {
 } from "lucide-react";
 import { Pagination } from "../components/Pagination";
 import { ConfirmDialog } from "../components/ConfirmDialog";
+import { CountBadge } from "../components/CountBadge";
+import { FilterBar } from "../components/FilterBar";
 import { ScopedSearchBar, type SearchScope } from "../components/ScopedSearchBar";
 import {
   SEARCH_INPUT_FIELD_CLASS,
@@ -586,7 +588,7 @@ export const SubscribedCollections = () => {
       <main className="flex-1 overflow-y-auto" ref={contentRef}>
         <div className="p-6">
           {selectedCollection ? (
-            <section className="ui-filter-bar mb-6 flex flex-col md:flex-row justify-between md:items-center gap-4 bg-white dark:bg-neutral-900 p-4 rounded-xl shadow-sm border border-gray-100 dark:border-neutral-800">
+            <FilterBar as="section" className="md:flex-row md:items-center">
               <div className="min-w-0">
                 <h1 className="text-xl font-bold flex items-center gap-2 min-w-0">
                   <span className="truncate">
@@ -597,9 +599,9 @@ export const SubscribedCollections = () => {
                       B站已删除 · 本地保留
                     </span>
                   )}
-                  <span className="shrink-0 text-sm font-normal text-gray-500 dark:text-neutral-400 bg-gray-50 dark:bg-neutral-800 px-2 py-1 rounded-full border border-gray-100 dark:border-neutral-700">
+                  <CountBadge className="shrink-0">
                     {count(filteredResources.length)} 个视频
-                  </span>
+                  </CountBadge>
                 </h1>
                 {!allScopeActive && selectedCollection.localRestore && (
                   <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
@@ -641,7 +643,7 @@ export const SubscribedCollections = () => {
                   </span>
                 )}
               </div>
-            </section>
+            </FilterBar>
           ) : archiveDetail ? (
             <section className="mb-6 flex flex-col md:flex-row justify-between md:items-center gap-4 bg-white dark:bg-neutral-900 p-4 rounded-xl shadow-sm border border-amber-100 dark:border-amber-500/20">
               <div className="flex min-w-0 flex-1 items-center gap-4">
@@ -667,9 +669,9 @@ export const SubscribedCollections = () => {
                     <span className="shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-500 dark:bg-neutral-800 dark:text-neutral-400">
                       {archiveDetail.reason === "collection_gone" ? "已离开订阅" : "合集已失效"}
                     </span>
-                    <span className="shrink-0 rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
+                    <CountBadge className="shrink-0">
                       {count(filteredResources.length)} 个视频
-                    </span>
+                    </CountBadge>
                   </div>
                   <p className="mt-1 text-sm text-gray-500 dark:text-neutral-400">
                     {archiveDetail.upper?.name || "未知 UP 主"} · 合集 ID {archiveDetail.id}

@@ -3,6 +3,14 @@ import toast from "react-hot-toast";
 import { BadgeCheck, RefreshCw, Users, Wand2 } from "lucide-react";
 import { Pagination } from "../components/Pagination";
 import { FilterListItem } from "../components/FilterListItem";
+import { CountBadge } from "../components/CountBadge";
+import { FilterBar } from "../components/FilterBar";
+import {
+  SidebarFooter,
+  SidebarHeader,
+  SidebarIconButton,
+  SidebarShell,
+} from "../components/PageSidebar";
 import { SortMenu } from "../components/SortMenu";
 import { ScopedSearchBar, type SearchScope } from "../components/ScopedSearchBar";
 import { NameHistoryPopover } from "../components/NameHistoryPopover";
@@ -736,23 +744,17 @@ export const Following = () => {
   return (
     <div className="ui-glass-scope flex h-screen">
       {/* 左侧筛选面板 */}
-      <aside className="ui-glass-rail flex w-64 shrink-0 flex-col border-r border-gray-200 bg-white dark:border-neutral-800 dark:bg-neutral-900">
-        <div className="flex items-center justify-between gap-3 border-b border-gray-200 p-4 dark:border-neutral-800">
-          <h2 className="flex min-w-0 items-center gap-2 text-lg font-bold text-gray-900 dark:text-neutral-100">
-            <Users className="h-5 w-5 shrink-0 text-pink-500" />
-            <span className="truncate">关注列表</span>
-          </h2>
-          <button
-            type="button"
+      <SidebarShell>
+        <SidebarHeader icon={<Users className="h-5 w-5 shrink-0 text-pink-500" />} title="关注列表">
+          <SidebarIconButton
+            label="立即同步关注列表"
             title="立即同步关注列表"
-            aria-label="立即同步关注列表"
-            onClick={handleSync}
+            onClick={() => void handleSync()}
             disabled={syncing}
-            className="shrink-0 rounded-md p-2 text-gray-500 transition-colors hover:bg-gray-100 hover:text-pink-500 disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-pink-400"
           >
             <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
-          </button>
-        </div>
+          </SidebarIconButton>
+        </SidebarHeader>
 
         <nav className="flex-1 overflow-y-auto p-2">
           {filterOptions.map((option) => (
@@ -772,26 +774,21 @@ export const Following = () => {
           ))}
         </nav>
 
-        <div className="border-t border-gray-200 p-3 text-xs leading-relaxed text-gray-400 dark:border-neutral-800 dark:text-neutral-500">
+        <SidebarFooter>
           <p>{lastSyncAt ? `上次同步 ${formatDate(lastSyncAt)}` : "尚未同步过"}</p>
           {syncHealth ? (
             <p className="mt-1 text-amber-500 dark:text-amber-400">{syncHealth}</p>
           ) : null}
-        </div>
-      </aside>
+        </SidebarFooter>
+      </SidebarShell>
 
       {/* 主区域 */}
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1500px] px-6 py-5 lg:px-10">
-          <div
-            data-tour="following-toolbar"
-            className="ui-filter-bar mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm md:flex-row md:items-center dark:border-neutral-800 dark:bg-neutral-900"
-          >
+          <FilterBar dataTour="following-toolbar" className="md:flex-row md:items-center">
             <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
               {activeFilterLabel}
-              <span className="whitespace-nowrap rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
-                {filtered.length}
-              </span>
+              <CountBadge>{filtered.length}</CountBadge>
             </h1>
 
             <div className="flex flex-wrap items-center gap-3">
@@ -873,7 +870,7 @@ export const Following = () => {
                 {syncing ? "同步中…" : "立即同步"}
               </button>
             </div>
-          </div>
+          </FilterBar>
 
           {/*
             批量查询进度。和收藏夹恢复保持一致：进度条 + 统计文案 + 停止按钮，

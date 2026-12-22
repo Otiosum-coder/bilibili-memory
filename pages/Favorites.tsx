@@ -46,6 +46,8 @@ import {
   Copy,
 } from "lucide-react";
 import { Pagination } from "../components/Pagination";
+import { CountBadge } from "../components/CountBadge";
+import { FilterBar } from "../components/FilterBar";
 import { ScopedSearchBar, type SearchScope } from "../components/ScopedSearchBar";
 import { buildRecoveryStats } from "../utils/favRecovery";
 import {
@@ -1240,16 +1242,11 @@ export const Favorites = () => {
       <div className="flex-1 overflow-y-auto" ref={contentRef}>
         <div className="p-6">
           {selectedFolderId && (
-            <div
-              data-tour="favorites-toolbar"
-              className="ui-filter-bar mb-6 flex flex-col md:flex-row justify-between md:items-center gap-4 bg-white dark:bg-neutral-900 p-4 rounded-xl shadow-sm border border-gray-100 dark:border-neutral-800"
-            >
+            <FilterBar dataTour="favorites-toolbar" className="md:flex-row md:items-center">
               <div className="flex flex-wrap items-center gap-3">
                 <h1 className="flex items-center gap-2 text-xl font-bold">
                   {allScopeActive ? "全部收藏夹" : selectedFolder?.title}
-                  <span className="whitespace-nowrap rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
-                    {filteredResources.length} 个内容
-                  </span>
+                  <CountBadge>{filteredResources.length} 个内容</CountBadge>
                   {!allScopeActive &&
                   selectedFolder &&
                   autoSyncTargetIds.includes(selectedFolder.id) ? (
@@ -1381,7 +1378,7 @@ export const Favorites = () => {
                 placeholder="搜索标题、UP 主、BV 号…"
                 ariaLabel="搜索收藏夹内容"
               />
-            </div>
+            </FilterBar>
           )}
 
           <div className="w-full">
