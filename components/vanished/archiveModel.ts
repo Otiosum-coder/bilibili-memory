@@ -24,6 +24,7 @@ export const REASONS: VanishArchiveReason[] = [
   "collection_removed",
   "unfavorited",
   "account_gone",
+  "unfollowed",
   "renamed",
   "unknown",
 ];
@@ -42,6 +43,7 @@ export const REASON_BADGE_CLASS: Record<VanishArchiveReason, string> = {
   content_hidden: "bg-slate-600/90 text-white",
   collection_removed: "bg-sky-600/90 text-white",
   unfavorited: "bg-teal-600/90 text-white",
+  unfollowed: "bg-teal-600/90 text-white",
   unknown: "bg-amber-500/90 text-white",
   // 改过曾用名 ≠ 消失。用中性灰蓝，避免和"内容没了"的暖色混淆
   renamed: "bg-indigo-500/90 text-white",
@@ -65,18 +67,40 @@ export const POSSIBLY_REACHABLE: ReadonlySet<VanishArchiveReason> = new Set([
  * 档案卡片上显示的“内容自身时间”。
  *
  * 卡片原来显示 `vanishedAt`（首次判定消失时间），但同一批归档的条目会全部相同，
- * 看起来就是“日期都一样、顺序乱了”。这里改用快照里的 `pubtime`（发布时间），
- * 退而求其次用 `fav_time`；两者都没有才显示「时间未知」。
+ * 看起来就是“日期都一样、顺序乱了”。这里按来源取更贴近内容本身的时间：
+ * - 收藏：优先 `fav_time`（收藏时间），缺失才退回 `pubtime`（发布时间）
+ * - 互动：优先 `interactedAt`（互动时间），缺失才退回 `pubdate`（发布时间）
+ * - 合集：只有 `pubdate`（发布时间）
+ * 都没有才显示「时间未知」。
  * 归档时间仍保留在 tooltip / 详情里。
  */
+export type ArchiveDisplayTimeLabel = "发布时间" | "收藏时间" | "互动时间";
+
 export const getArchiveDisplayTime = (
   item: VanishArchiveItem,
-): { at: number; label: "发布时间" | "收藏时间" } | null => {
+): { at: number; label: ArchiveDisplayTimeLabel } | null => {
   const snapshot =
     item.item && typeof item.item === "object" && !Array.isArray(item.item)
       ? (item.item as Record<string, unknown>)
       : null;
   if (!snapshot) return null;
+
+  const isFavorite = item.source === "favorites" || item.kind === "favorite";
+  if (isFavorite) {
+    const favTime = Number(snapshot.fav_time);
+    if (Number.isFinite(favTime) && favTime > 0) {
+      return { at: favTime * 1000, label: "收藏时间" };
+    }
+  }
+
+  const isInteraction =
+    item.source === "interactions" || item.kind === "like" || item.kind === "coin";
+  if (isInteraction) {
+    const interactedAt = Number(snapshot.interactedAt);
+    if (Number.isFinite(interactedAt) && interactedAt > 0) {
+      return { at: interactedAt, label: "互动时间" };
+    }
+  }
 
   const pubtime = Number(snapshot.pubtime ?? snapshot.pubdate);
   if (Number.isFinite(pubtime) && pubtime > 0) {

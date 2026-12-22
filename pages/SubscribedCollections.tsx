@@ -25,9 +25,13 @@ import {
   Trash2,
 } from "lucide-react";
 import { Pagination } from "../components/Pagination";
-import { ContentSearchBar, type ContentSearchType } from "../components/ContentSearchBar";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { SearchInput } from "../components/SearchInput";
+import { ScopedSearchBar, type SearchScope } from "../components/ScopedSearchBar";
+import {
+  SEARCH_INPUT_FIELD_CLASS,
+  SEARCH_INPUT_PILL_CLASS,
+  SearchInput,
+} from "../components/SearchInput";
 import { formatInteractionDuration } from "../utils/interactionQuery";
 import { formatCount } from "../utils/format";
 
@@ -80,8 +84,11 @@ export const SubscribedCollections = () => {
   const resourceRefreshesRef = useRef(new Map<number, Promise<void>>());
   const [currentPage, setCurrentPage] = useState(1);
   const [keyword, setKeyword] = useState("");
-  const [searchType, setSearchType] = useState<ContentSearchType>("all");
-  const [isSearchKindDropdownOpen, setIsSearchKindDropdownOpen] = useState(false);
+  const [scope, setScope] = useState<SearchScope>("current");
+  const [allCollectionResources, setAllCollectionResources] = useState<
+    SubscribedCollectionResource[]
+  >([]);
+  const [allCollectionResourcesLoading, setAllCollectionResourcesLoading] = useState(false);
   const [collectionArchives, setCollectionArchives] = useState<CollectionArchive[]>([]);
   const [archiveDetail, setArchiveDetail] = useState<CollectionArchive | null>(null);
   const [archiveResources, setArchiveResources] = useState<SubscribedCollectionResource[]>([]);
@@ -117,6 +124,7 @@ export const SubscribedCollections = () => {
 
   const openArchiveDetail = async (archive: CollectionArchive) => {
     setSelectedCollectionId(null);
+    setScope("current");
     setArchiveDetail(archive);
     setArchiveResources([]);
     setArchiveDeleteConfirm(false);
@@ -403,6 +411,7 @@ export const SubscribedCollections = () => {
     // 只有切换合集才清空搜索、归页；同步回读保留用户当前的检索位置。
     setCurrentPage(1);
     setKeyword("");
+    setScope("current");
     void loadResources(selectedCollection.id).catch(() => {
       if (selectedCollectionIdRef.current === selectedCollection.id) {
         toast.error("加载合集内容缓存失败");
@@ -417,32 +426,47 @@ export const SubscribedCollections = () => {
   }, [selectedCollectionId]);
 
   const displayResources = archiveDetail ? archiveResources : resources;
+  const allScopeActive = !archiveDetail && scope === "all" && keyword.trim().length > 0;
+
+  useEffect(() => {
+    if (scope !== "all") return;
+    let active = true;
+    setAllCollectionResourcesLoading(true);
+    getAllSubscribedCollectionResources()
+      .then((list) => {
+        if (!active) return;
+        setAllCollectionResources(list.slice().sort((a, b) => a.index - b.index));
+      })
+      .catch((error) => {
+        console.error("读取全部合集内容失败:", error);
+        if (active) toast.error("读取全部合集内容失败");
+      })
+      .finally(() => {
+        if (active) setAllCollectionResourcesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [scope]);
+
+  const collectionTitleOf = (item: SubscribedCollectionResource): string =>
+    collections.find((collection) => collection.id === item.collection_id)?.title ??
+    collectionArchives.find((archive) => archive.id === item.collection_id)?.title ??
+    `合集 ${item.collection_id}`;
 
   const filteredResources = useMemo(() => {
-    if (!keyword) return displayResources;
+    const baseResources = allScopeActive ? allCollectionResources : displayResources;
+    if (!keyword) return baseResources;
     const lowerKeyword = keyword.toLowerCase();
 
-    return displayResources.filter((item) => {
-      switch (searchType) {
-        case "title":
-          return item.title.toLowerCase().includes(lowerKeyword);
-        case "up":
-          return item.author_name.toLowerCase().includes(lowerKeyword);
-        case "bvid":
-          return item.bvid.toLowerCase().includes(lowerKeyword);
-        case "avid":
-          return String(item.aid).includes(lowerKeyword);
-        case "all":
-        default:
-          return (
-            item.title.toLowerCase().includes(lowerKeyword) ||
-            item.author_name.toLowerCase().includes(lowerKeyword) ||
-            item.bvid.toLowerCase().includes(lowerKeyword) ||
-            String(item.aid).includes(lowerKeyword)
-          );
-      }
-    });
-  }, [displayResources, keyword, searchType]);
+    return baseResources.filter(
+      (item) =>
+        item.title.toLowerCase().includes(lowerKeyword) ||
+        item.author_name.toLowerCase().includes(lowerKeyword) ||
+        item.bvid.toLowerCase().includes(lowerKeyword) ||
+        String(item.aid).includes(lowerKeyword),
+    );
+  }, [allCollectionResources, allScopeActive, displayResources, keyword]);
 
   const resourcePageCount = Math.max(1, Math.ceil(filteredResources.length / pageSize));
   const visiblePage = Math.min(currentPage, resourcePageCount);
@@ -565,8 +589,10 @@ export const SubscribedCollections = () => {
             <section className="ui-filter-bar mb-6 flex flex-col md:flex-row justify-between md:items-center gap-4 bg-white dark:bg-neutral-900 p-4 rounded-xl shadow-sm border border-gray-100 dark:border-neutral-800">
               <div className="min-w-0">
                 <h1 className="text-xl font-bold flex items-center gap-2 min-w-0">
-                  <span className="truncate">{selectedCollection.title}</span>
-                  {selectedCollection.localRestore && (
+                  <span className="truncate">
+                    {allScopeActive ? "全部合集" : selectedCollection.title}
+                  </span>
+                  {!allScopeActive && selectedCollection.localRestore && (
                     <span className="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-600 dark:bg-amber-500/10 dark:text-amber-400">
                       B站已删除 · 本地保留
                     </span>
@@ -575,12 +601,12 @@ export const SubscribedCollections = () => {
                     {count(filteredResources.length)} 个视频
                   </span>
                 </h1>
-                {selectedCollection.localRestore && (
+                {!allScopeActive && selectedCollection.localRestore && (
                   <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
                     这个合集已从 B 站删除，下面显示的是本地保存的内容。
                   </p>
                 )}
-                {selectedCollection.intro && (
+                {!allScopeActive && selectedCollection.intro && (
                   <p className="mt-2 text-sm text-gray-500 dark:text-neutral-400 line-clamp-1">
                     {selectedCollection.intro}
                   </p>
@@ -588,21 +614,23 @@ export const SubscribedCollections = () => {
               </div>
 
               <div className="flex items-center gap-3 w-full md:w-auto">
-                <ContentSearchBar
-                  className="min-w-0 flex-1 md:w-[32rem] md:flex-none"
-                  searchType={searchType}
-                  onSearchTypeChange={(type) => {
-                    setSearchType(type);
+                <ScopedSearchBar
+                  className="w-full min-w-0 md:w-[32rem]"
+                  scope={scope}
+                  onScopeChange={(value) => {
+                    setScope(value);
                     setCurrentPage(1);
                   }}
-                  isMenuOpen={isSearchKindDropdownOpen}
-                  onMenuOpenChange={setIsSearchKindDropdownOpen}
                   keyword={keyword}
                   onKeywordChange={(value) => {
                     setKeyword(value);
                     setCurrentPage(1);
                   }}
-                  placeholder="搜索..."
+                  onClear={() => {
+                    setKeyword("");
+                    setCurrentPage(1);
+                  }}
+                  placeholder="搜索标题、UP 主、BV 号…"
                   ariaLabel="搜索合集视频"
                 />
 
@@ -655,11 +683,8 @@ export const SubscribedCollections = () => {
 
               <div className="flex w-full items-center gap-3 md:w-auto">
                 <SearchInput
-                  className="relative flex flex-1 items-center rounded-full border border-gray-200 bg-gray-50 shadow-sm transition-all duration-300 focus-within:border-amber-400 focus-within:bg-white focus-within:ring-2 focus-within:ring-amber-100 dark:border-neutral-700 dark:bg-neutral-800 dark:focus-within:bg-neutral-800 dark:focus-within:ring-amber-500/20 md:w-[24rem]"
-                  inputClassName="min-w-0 flex-1 border-none bg-transparent py-2 pl-2 pr-8 text-sm text-gray-700 placeholder-gray-400 focus:outline-none focus:ring-0 dark:text-neutral-100 dark:placeholder-neutral-500"
-                  iconClassName="ml-3 h-4 w-4 shrink-0 text-gray-400 dark:text-neutral-500"
-                  clearButtonClassName="absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 transition-colors hover:text-gray-600 dark:hover:text-neutral-300"
-                  clearIconClassName="h-4 w-4"
+                  className={`${SEARCH_INPUT_PILL_CLASS} min-w-0 w-full md:w-[24rem]`}
+                  inputClassName={SEARCH_INPUT_FIELD_CLASS}
                   value={keyword}
                   onChange={(value) => {
                     setKeyword(value);
@@ -699,6 +724,8 @@ export const SubscribedCollections = () => {
             <div className="py-10 text-center text-gray-500 dark:text-neutral-400">
               正在加载备份内容...
             </div>
+          ) : allScopeActive && allCollectionResourcesLoading ? (
+            <div className="py-10 text-center text-gray-500 dark:text-neutral-400">加载中...</div>
           ) : selectedCollection && isSyncingResources && resources.length === 0 ? (
             <div className="py-10 text-center text-gray-500 dark:text-neutral-400">
               正在同步合集内容...
@@ -760,6 +787,14 @@ export const SubscribedCollections = () => {
                       >
                         {item.title}
                       </h3>
+                      {allScopeActive ? (
+                        <p
+                          className="mt-1 truncate text-[11px] text-gray-400 dark:text-neutral-500"
+                          title={collectionTitleOf(item)}
+                        >
+                          合集：{collectionTitleOf(item)}
+                        </p>
+                      ) : null}
                       <div className="flex justify-between items-center text-gray-500 dark:text-neutral-400 text-xs mt-2 gap-2">
                         <button
                           type="button"
@@ -787,7 +822,9 @@ export const SubscribedCollections = () => {
                     ? archiveResources.length === 0
                       ? "本地没有保存到这个合集的内容"
                       : "没有匹配的备份内容"
-                    : "这个合集暂时没有可显示的视频"}
+                    : keyword
+                      ? "没有匹配的视频"
+                      : "这个合集暂时没有可显示的视频"}
                 </div>
               )}
 

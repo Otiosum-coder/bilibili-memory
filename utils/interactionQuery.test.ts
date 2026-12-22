@@ -190,19 +190,7 @@ describe("queryInteractions", () => {
       makeItem("like", "BV1bb411c7m1", { interactedAt: 5000, listRank: 1 }),
       makeItem("like", "BV1cc411c7m2", { interactedAt: 5000, listRank: 2 }),
     ];
-    expect(
-      queryInteractions({ items: baseline, sort: "date_desc" }).map((item) => item.listRank),
-    ).toEqual([0, 1, 2]);
-    // 旧的→新方向同样按 rank 正序，只是把整批"早期"记录整体放到另一头
-    expect(
-      queryInteractions({ items: baseline, sort: "date_asc" }).map((item) => item.listRank),
-    ).toEqual([0, 1, 2]);
-  });
-
-  it("日期旧→新是日期新→旧的严格逆序", () => {
-    const desc = queryInteractions({ items, sort: "date_desc" }).map((item) => item.bvid);
-    const asc = queryInteractions({ items, sort: "date_asc" }).map((item) => item.bvid);
-    expect(asc).toEqual([...desc].reverse());
+    expect(queryInteractions({ items: baseline }).map((item) => item.listRank)).toEqual([0, 1, 2]);
   });
 
   it("时间或名次是非法值（导入的老数据）时仍给出确定顺序", () => {
@@ -284,40 +272,6 @@ describe("queryInteractions", () => {
   it("搜索能命中 UP 主与 BV 号", () => {
     expect(queryInteractions({ items, keyword: "乙" })).toHaveLength(1);
     expect(queryInteractions({ items, keyword: "bv1aa" })).toHaveLength(1);
-  });
-
-  it("时长排序：按时长分组，时长未知的条目一律沉底", () => {
-    // 两条有时长（300 / 60），两条拿不到时长（0）。两条未知的 duration 相同，
-    // 于是内部再按日期新→旧并列判据（它们 date 也相同，最后落到 bvid 倒序）。
-    const byDuration = [
-      makeItem("like", "BV1aa411c7m0", { duration: 300 }),
-      makeItem("like", "BV1bb411c7m1", { duration: 60 }),
-      makeItem("like", "BV1cc411c7m2", { duration: 0 }),
-      makeItem("like", "BV1dd411c7m3", { duration: 0 }),
-    ];
-    expect(
-      queryInteractions({ items: byDuration, sort: "duration_desc" }).map((item) => item.bvid),
-    ).toEqual(["BV1aa411c7m0", "BV1bb411c7m1", "BV1dd411c7m3", "BV1cc411c7m2"]);
-    // 两种方向下未知时长都在末尾：它不参与"最长/最短"的竞争
-    expect(
-      queryInteractions({ items: byDuration, sort: "duration_asc" }).map((item) => item.bvid),
-    ).toEqual(["BV1bb411c7m1", "BV1aa411c7m0", "BV1dd411c7m3", "BV1cc411c7m2"]);
-  });
-
-  it("时长全部相等时按日期新→旧收尾，不跟着升降序翻转", () => {
-    const sameDuration = [
-      makeItem("like", "BV1aa411c7m0", { duration: 100, interactedAt: 1000 }),
-      makeItem("like", "BV1bb411c7m1", { duration: 100, interactedAt: 3000 }),
-      makeItem("like", "BV1cc411c7m2", { duration: 100, interactedAt: 2000 }),
-    ];
-    // 两种时长排序下都是"日期新的在前"，切换方向不会把同一批数据的内部次序倒过来
-    const expected = ["BV1bb411c7m1", "BV1cc411c7m2", "BV1aa411c7m0"];
-    expect(
-      queryInteractions({ items: sameDuration, sort: "duration_desc" }).map((item) => item.bvid),
-    ).toEqual(expected);
-    expect(
-      queryInteractions({ items: sameDuration, sort: "duration_asc" }).map((item) => item.bvid),
-    ).toEqual(expected);
   });
 });
 
@@ -510,4 +464,3 @@ describe("状态角标文案", () => {
     }
   });
 });
-

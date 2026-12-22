@@ -298,11 +298,9 @@ describe("applyRecoveryResult", () => {
 });
 
 describe("resolveGuessedTitle 与 applyGuessedTitle", () => {
-  it("单分P 稿件的分P标题可以还原稿件标题，并追加推测后缀", () => {
+  it("单分P 标题像上传文件名时不还原为稿件标题", () => {
     const resource = makeInvalid(3, { pages: [{ title: "studio_video_1780840034214.mp4" }] });
-    expect(resolveGuessedTitle(resource)).toBe(
-      "studio_video_1780840034214.mp4（视频投稿上传时的标题）",
-    );
+    expect(resolveGuessedTitle(resource)).toBeNull();
   });
 
   it("多分P 时不采用——那时第一P 标题是子标题，还原出来是错的", () => {
@@ -313,7 +311,9 @@ describe("resolveGuessedTitle 与 applyGuessedTitle", () => {
   });
 
   it("分P标题本身是占位或空时不采用", () => {
-    expect(resolveGuessedTitle(makeInvalid(3, { pages: [{ title: PLACEHOLDER_TITLE }] }))).toBeNull();
+    expect(
+      resolveGuessedTitle(makeInvalid(3, { pages: [{ title: PLACEHOLDER_TITLE }] })),
+    ).toBeNull();
     expect(resolveGuessedTitle(makeInvalid(3, { pages: [{ title: "   " }] }))).toBeNull();
     expect(resolveGuessedTitle(makeInvalid(3, { pages: [{}] }))).toBeNull();
   });
@@ -323,16 +323,15 @@ describe("resolveGuessedTitle 与 applyGuessedTitle", () => {
     expect(resolveGuessedTitle(makeInvalid(3, { pages: [] }))).toBeNull();
   });
 
-  it("本地标题仍是占位时才用分P标题还原", () => {
+  it("本地标题仍是占位但分P标题像上传文件名时不写入", () => {
     const outcome = applyGuessedTitle(
       makeInvalid(3, { pages: [{ title: "studio_video_123.mp4" }] }),
       NOW,
     );
 
-    expect(outcome.changed).toBe(true);
-    expect(outcome.resource.title).toBe("studio_video_123.mp4（视频投稿上传时的标题）");
-    expect(outcome.resource.recoveredAt).toBe(NOW);
-    expect(outcome.resource.recoverySource).toBe("bilibili_pages");
+    expect(outcome.changed).toBe(false);
+    expect(outcome.resource.title).toBe(PLACEHOLDER_TITLE);
+    expect(outcome.resource.recoveredAt).toBeUndefined();
   });
 
   it("本地标题已真实时不动它（不能把好数据换成推测）", () => {
@@ -352,7 +351,12 @@ describe("resolveGuessedTitle 与 applyGuessedTitle", () => {
 });
 
 describe("applyPublicMedia", () => {
-  const pagesPayload = { title: "真实标题", cover: "https://x/real.jpg", page: 1, pages: [{ title: "真实标题" }] };
+  const pagesPayload = {
+    title: "真实标题",
+    cover: "https://x/real.jpg",
+    page: 1,
+    pages: [{ title: "真实标题" }],
+  };
 
   it("补上鉴权接口不给的分P 信息", () => {
     const outcome = applyPublicMedia(makeInvalid(3), { pages: [{ title: "某分P" }] }, NOW);
@@ -393,16 +397,16 @@ describe("applyPublicMedia", () => {
     expect(outcome.resource.recoverySource).toBe("bilibili_public");
   });
 
-  it("标题仍是占位但有单分P 信息时，就地用分P标题还原", () => {
+  it("公开接口只提供文件名分P时保留pages但不将其当作恢复标题", () => {
     const outcome = applyPublicMedia(
       makeInvalid(3),
       { pages: [{ title: "studio_video_123.mp4" }] },
       NOW,
     );
 
-    expect(outcome.resource.title).toBe("studio_video_123.mp4（视频投稿上传时的标题）");
-    expect(outcome.resource.recoverySource).toBe("bilibili_pages");
-    expect(outcome.fields).toContain("title_by_pages");
+    expect(outcome.resource.title).toBe(PLACEHOLDER_TITLE);
+    expect(outcome.resource.recoveredAt).toBeUndefined();
+    expect(outcome.fields).toEqual(["pages"]);
   });
 
   it("不覆盖本地已有的真实数据", () => {

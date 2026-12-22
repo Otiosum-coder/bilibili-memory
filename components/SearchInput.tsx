@@ -1,4 +1,3 @@
-import type { ReactNode } from "react";
 import { Search, X } from "lucide-react";
 
 /** 各列表页统一使用的胶囊搜索框外框 */
@@ -14,9 +13,6 @@ const DEFAULT_ICON_CLASS = "ml-3.5 h-4 w-4 shrink-0 text-gray-400 dark:text-neut
 const DEFAULT_CLEAR_BUTTON_CLASS =
   "absolute inset-y-0 right-0 flex items-center pr-3 text-gray-400 hover:text-gray-600 dark:text-neutral-500 dark:hover:text-neutral-300";
 
-const RIGHT_ICON_WRAPPER_CLASS =
-  "pointer-events-none absolute inset-y-0 right-0 flex w-10 items-center justify-center text-gray-400 dark:text-neutral-500";
-
 export interface SearchInputProps {
   value: string;
   onChange: (value: string) => void;
@@ -28,14 +24,9 @@ export interface SearchInputProps {
   className?: string;
   inputClassName?: string;
   iconClassName?: string;
-  /** 放大镜在左侧（常规搜索框）还是右侧（带搜索类型前缀的搜索栏） */
-  iconPosition?: "left" | "right";
   clearButtonClassName?: string;
   clearIconClassName?: string;
   clearLabel?: string;
-  type?: "text" | "search";
-  /** 放在输入框之前的附加控件（如搜索类型下拉） */
-  children?: ReactNode;
 }
 
 /**
@@ -51,12 +42,9 @@ export const SearchInput = ({
   className = "",
   inputClassName = "",
   iconClassName = DEFAULT_ICON_CLASS,
-  iconPosition = "left",
   clearButtonClassName = DEFAULT_CLEAR_BUTTON_CLASS,
   clearIconClassName = "h-3.5 w-3.5",
   clearLabel = "清空搜索",
-  type = "text",
-  children,
 }: SearchInputProps) => {
   const handleClear = () => {
     if (onClear) {
@@ -68,21 +56,15 @@ export const SearchInput = ({
 
   return (
     <div className={className}>
-      {children}
-      {iconPosition === "left" && <Search className={iconClassName} aria-hidden="true" />}
+      <Search className={iconClassName} aria-hidden="true" />
       <input
-        type={type}
+        type="text"
         value={value}
         onChange={(event) => onChange(event.target.value)}
         placeholder={placeholder}
         aria-label={ariaLabel}
         className={inputClassName}
       />
-      {iconPosition === "right" && !value && (
-        <span className={RIGHT_ICON_WRAPPER_CLASS}>
-          <Search className="h-4 w-4" aria-hidden="true" />
-        </span>
-      )}
       {value ? (
         <button
           type="button"

@@ -55,11 +55,7 @@ export interface HistoryV2Backup {
   updatedAt: number;
 }
 
-export type HistoryUploadMarker = [
-  id: number,
-  viewAt: number,
-  business: HistoryItem["business"],
-];
+export type HistoryUploadMarker = [id: number, viewAt: number, business: HistoryItem["business"]];
 
 export interface LikedMusic {
   bvid: string;
@@ -601,11 +597,7 @@ export interface AssetRecord {
 // 收藏内容保全（vanishedFavResources）
 // ---------------------------------------------------------------------------
 
-export type FavVanishReason =
-  | "unfavorited"
-  | "content_deleted"
-  | "content_hidden"
-  | "unknown";
+export type FavVanishReason = "unfavorited" | "content_deleted" | "content_hidden" | "unknown";
 
 /**
  * 统一消失档案的消失原因。
@@ -616,6 +608,8 @@ export type FavVanishReason =
  */
 export type VanishArchiveReason =
   | "unfavorited"
+  /** 账号关系结束：用户已取关，但账号仍存在 */
+  | "unfollowed"
   | "content_deleted"
   | "content_hidden"
   | "unknown"

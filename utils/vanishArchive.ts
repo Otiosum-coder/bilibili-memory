@@ -1,8 +1,10 @@
 import type {
   FavoriteResource,
+  FollowingEvent,
   FollowingItem,
   InteractionItem,
-  SubscribedCollectionResource,  VanishArchiveItem,
+  SubscribedCollectionResource,
+  VanishArchiveItem,
   VanishArchiveKind,
   VanishArchiveReason,
   VanishArchiveSource,
@@ -45,6 +47,7 @@ export const VANISH_SOURCE_LABEL: Record<VanishArchiveSource, string> = {
 
 export const VANISH_ARCHIVE_REASON_LABEL: Record<VanishArchiveReason, string> = {
   unfavorited: "已取消收藏",
+  unfollowed: "已取关",
   content_deleted: "内容已被删除",
   content_hidden: "内容已不可见",
   unknown: "原因不明",
@@ -298,10 +301,10 @@ export const mergeArchiveWithLegacy = (
 export const isWorthArchiving = (item: FollowingItem): boolean =>
   Boolean(
     (item.name ?? "").trim() ||
-      (item.sign ?? "").trim() ||
-      item.avatarAssetId ||
-      (item.nameHistory?.length ?? 0) > 1 ||
-      (item.thirdPartyNames?.length ?? 0) > 0,
+    (item.sign ?? "").trim() ||
+    item.avatarAssetId ||
+    (item.nameHistory?.length ?? 0) > 1 ||
+    (item.thirdPartyNames?.length ?? 0) > 0,
   );
 
 /**
@@ -322,6 +325,8 @@ export const collectLiveVanishArchive = (input: {
   favorites: FavoriteResource[];
   collections: SubscribedCollectionResource[];
   following: FollowingItem[];
+  /** 可保留已经取关/注销后又重新关注账号的生命周期记录 */
+  followingEvents?: FollowingEvent[];
   interactions: InteractionItem[];
   /** 判断收藏是否已失效（`attr` 为主、标题文案兜底），由调用方注入避免重复依赖 */
   isInvalidated: (resource: FavoriteResource) => boolean;
@@ -356,25 +361,51 @@ export const collectLiveVanishArchive = (input: {
 
   // 订阅合集：资源本身不带失效标记，能进档案的都在同步时留档，这里无需派生
 
-  // 关注：`gone` 是终态（账号注销）。取关**不算消失**——人还在 B 站，只是你不再关注。
-  // 另外只收"留下过有效信息"的账号，见 isWorthArchiving 的说明。
+  // 关注：已取关、已注销和改名都属于用户希望追溯的关注历史。
+  // 每个 UID 只生成一条；状态原因优先，改名视图会另外从 nameHistory 判断，
+  // 因此取关/注销后改过名的账号仍能出现在两个对应视图中。
+  const eventsByMid = new Map<number, FollowingEvent[]>();
+  for (const event of input.followingEvents ?? []) {
+    const previous = eventsByMid.get(event.mid) ?? [];
+    previous.push(event);
+    eventsByMid.set(event.mid, previous);
+  }
+
   for (const item of input.following) {
+    const history = item.nameHistory ?? [];
+    const hasRenamed = history.length > 1;
+    const previousEvents = (eventsByMid.get(item.mid) ?? [])
+      .filter(
+        (event) =>
+          event.type === "unfollowed" || event.type === "account_gone" || event.type === "renamed",
+      )
+      .sort((a, b) => b.occurred_at - a.occurred_at);
+    let reason: VanishArchiveReason | null = null;
+    let recordedAt = item.lastSeenAt;
+
     if (item.status === "gone") {
-      if (!isWorthArchiving(item)) continue;
-      items.push({
-        ...buildFollowingArchiveItem(item, "account_gone", item.goneDetectedAt ?? item.lastSeenAt),
-        liveDerived: true,
-      });
-      continue;
+      reason = "account_gone";
+      recordedAt = item.goneDetectedAt ?? item.lastSeenAt;
+    } else if (item.status === "unfollowed") {
+      reason = "unfollowed";
+      recordedAt = item.unfollowedDetectedAt ?? item.lastSeenAt;
+    } else if (hasRenamed) {
+      // 仍在关注、但改过名：曾用名是不可再得的信息。
+      reason = "renamed";
+      recordedAt = history[history.length - 1]?.seenAt ?? item.lastSeenAt;
+    } else if (previousEvents.length > 0) {
+      const latest = previousEvents[0];
+      reason =
+        latest.type === "unfollowed"
+          ? "unfollowed"
+          : latest.type === "account_gone"
+            ? "account_gone"
+            : "renamed";
+      recordedAt = latest.occurred_at;
     }
 
-    // 仍在关注、但改过名：曾用名是不可再得的信息（B 站不提供历史昵称查询），
-    // 所以要留档。用独立原因 `renamed` 与"内容消失"区分开，界面不能混为一谈。
-    const history = item.nameHistory ?? [];
-    if (history.length > 1) {
-      const lastRenameAt = history[history.length - 1]?.seenAt ?? item.lastSeenAt;
-      items.push({ ...buildFollowingArchiveItem(item, "renamed", lastRenameAt), liveDerived: true });
-    }
+    if (!reason) continue;
+    items.push({ ...buildFollowingArchiveItem(item, reason, recordedAt), liveDerived: true });
   }
 
   // 互动：只有"稿件本身查不到"才汇入。掉出 20 条窗口（`retained`）
@@ -463,6 +494,7 @@ const emptySourceCounts = (): Record<VanishArchiveSource, number> => ({
 
 const emptyReasonCounts = (): Record<VanishArchiveReason, number> => ({
   unfavorited: 0,
+  unfollowed: 0,
   content_deleted: 0,
   content_hidden: 0,
   unknown: 0,
@@ -525,7 +557,11 @@ const snapshotQuality = (snapshot: unknown): number => {
   let score = 0;
   const title = typeof record.title === "string" ? record.title.trim() : "";
   if (title && !INVALIDATED_TITLE_RE.test(title)) score += 4;
-  if (typeof record.cover === "string" && record.cover.trim() && !isPlaceholderImage(record.cover)) {
+  if (
+    typeof record.cover === "string" &&
+    record.cover.trim() &&
+    !isPlaceholderImage(record.cover)
+  ) {
     score += 2;
   }
   if (typeof record.duration === "number" && record.duration > 0) score += 1;
@@ -614,9 +650,8 @@ export const mergeVanishArchive = (
       : isRealCover(earlier.cover)
         ? earlier
         : titleSource;
-    const richerSnapshot = snapshotQuality(later.item) >= snapshotQuality(earlier.item)
-      ? later.item
-      : earlier.item;
+    const richerSnapshot =
+      snapshotQuality(later.item) >= snapshotQuality(earlier.item) ? later.item : earlier.item;
     merged.set(item.id, {
       ...later,
       title: titleSource.title,
@@ -628,10 +663,7 @@ export const mergeVanishArchive = (
       vanishedAt: earlier.vanishedAt,
       item: richerSnapshot,
       duration:
-        earlier.duration ??
-        later.duration ??
-        snapshotDurationOf(richerSnapshot) ??
-        undefined,
+        earlier.duration ?? later.duration ?? snapshotDurationOf(richerSnapshot) ?? undefined,
       coverAssetId: earlier.coverAssetId ?? later.coverAssetId,
       invalidationUnproven: earlier.invalidationUnproven || later.invalidationUnproven,
       resolvedLocally: earlier.resolvedLocally || later.resolvedLocally,

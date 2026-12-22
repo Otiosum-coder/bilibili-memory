@@ -4,11 +4,7 @@ import { BadgeCheck, RefreshCw, Users, Wand2 } from "lucide-react";
 import { Pagination } from "../components/Pagination";
 import { FilterListItem } from "../components/FilterListItem";
 import { SortMenu } from "../components/SortMenu";
-import {
-  SEARCH_INPUT_FIELD_CLASS,
-  SEARCH_INPUT_PILL_CLASS,
-  SearchInput,
-} from "../components/SearchInput";
+import { ScopedSearchBar, type SearchScope } from "../components/ScopedSearchBar";
 import { NameHistoryPopover } from "../components/NameHistoryPopover";
 import { isPlaceholderImage } from "../utils/imageUrl";
 import { formatDate, formatDateTime } from "../utils/format";
@@ -296,6 +292,7 @@ export const Following = () => {
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState("");
   const [filter, setFilter] = useState<FollowingFilter>("all");
+  const [scope, setScope] = useState<SearchScope>("current");
   const [sort, setSort] = useState<FollowingSort>("time_desc");
   const [currentPage, setCurrentPage] = useState(1);
   const [syncing, setSyncing] = useState(false);
@@ -482,9 +479,11 @@ export const Following = () => {
     [stats],
   );
 
+  const allScopeActive = scope === "all" && keyword.trim().length > 0;
+
   const filtered = useMemo(
-    () => queryFollowing({ items, keyword, filter, sort }),
-    [items, keyword, filter, sort],
+    () => queryFollowing({ items, keyword, filter: allScopeActive ? "all" : filter, sort }),
+    [items, keyword, filter, allScopeActive, sort],
   );
 
   const sortOptions = useMemo(() => sortOptionsFor(filter), [filter]);
@@ -730,7 +729,9 @@ export const Following = () => {
     : null;
 
   const activeFilterLabel =
-    filterOptions.find((option) => option.value === filter)?.label ?? "全部关注";
+    (allScopeActive
+      ? "全部关注"
+      : filterOptions.find((option) => option.value === filter)?.label) ?? "全部关注";
 
   return (
     <div className="ui-glass-scope flex h-screen">
@@ -760,6 +761,7 @@ export const Following = () => {
               active={filter === option.value}
               onClick={() => {
                 setFilter(option.value);
+                setScope("current");
                 setCurrentPage(1);
               }}
               label={option.label}
@@ -795,11 +797,15 @@ export const Following = () => {
             <div className="flex flex-wrap items-center gap-3">
               {/* w-64 放不下占位文案「搜索昵称、UID、签名或曾用名…」，会被截断成「…签名或曾用」。
                   加宽到 w-80（320px）后完整显示，同时用 max-w-full 防止窄窗口溢出。 */}
-              <SearchInput
-                className={`${SEARCH_INPUT_PILL_CLASS} w-80`}
-                inputClassName={SEARCH_INPUT_FIELD_CLASS}
-                value={keyword}
-                onChange={(value) => {
+              <ScopedSearchBar
+                className="w-full sm:w-96"
+                scope={scope}
+                onScopeChange={(value) => {
+                  setScope(value);
+                  setCurrentPage(1);
+                }}
+                keyword={keyword}
+                onKeywordChange={(value) => {
                   setKeyword(value);
                   setCurrentPage(1);
                 }}

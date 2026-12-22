@@ -8,6 +8,7 @@ import { PLACEHOLDER_COVER_PATH, sourceUrlFromAssetId } from "../../utils/imageU
 import { FOLLOWING_STATUS_LABEL, resolveDisplayNameInfo } from "../../utils/followingQuery";
 import {
   type CollectionArchive,
+  type FollowingEventType,
   type FollowingItem,
   type VanishArchiveItem,
 } from "../../utils/types";
@@ -54,6 +55,7 @@ export const VanishedFollowingRow = ({
   managing,
   selected,
   selectedFormerNameIndex,
+  historicalEventTypes,
   onSelectFormerName,
   onToggleSelect,
   onOpen,
@@ -64,6 +66,8 @@ export const VanishedFollowingRow = ({
   selected: boolean;
   /** 卡片当前展示第几个曾用名（仅已注销账号可切换） */
   selectedFormerNameIndex?: number;
+  /** 关注事件表里保留的历史状态变化 */
+  historicalEventTypes?: ReadonlySet<FollowingEventType>;
   onSelectFormerName?: (index: number) => void;
   onToggleSelect: () => void;
   onOpen: () => void;
@@ -120,6 +124,13 @@ export const VanishedFollowingRow = ({
   const displayInfo = source ? resolveDisplayNameInfo(source) : null;
   const name = displayInfo?.name || item.title?.trim() || `UID ${item.sourceId}（名字未知）`;
   const sign = (source?.sign ?? "").trim();
+  const renamed =
+    (source?.nameHistory?.length ?? 0) > 1 ||
+    historicalEventTypes?.has("renamed") === true ||
+    item.reason === "renamed";
+  const previouslyUnfollowed =
+    status !== "unfollowed" && historicalEventTypes?.has("unfollowed") === true;
+  const previouslyGone = status !== "gone" && historicalEventTypes?.has("account_gone") === true;
   const avatar =
     assetUrl ?? sourceUrl ?? (item.cover ? item.cover.replace(/^http:/, "https:") : "");
   // 曾用名**直接铺在卡片上**，不做浮层也不要点详情——
@@ -222,15 +233,24 @@ export const VanishedFollowingRow = ({
               {name}
             </span>
           )}
-          <span
-            className={`shrink-0 rounded-full px-2 py-0.5 text-xs ${
-              item.reason === "renamed"
-                ? "bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-400"
-                : "bg-gray-100 text-gray-600 dark:bg-neutral-800 dark:text-neutral-300"
-            }`}
-          >
-            {item.reason === "renamed" ? "改过曾用名" : FOLLOWING_STATUS_LABEL[status]}
+          <span className="shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-neutral-800 dark:text-neutral-300">
+            {FOLLOWING_STATUS_LABEL[status]}
           </span>
+          {previouslyUnfollowed ? (
+            <span className="shrink-0 rounded-full bg-teal-50 px-2 py-0.5 text-xs text-teal-600 dark:bg-teal-500/10 dark:text-teal-400">
+              曾取关
+            </span>
+          ) : null}
+          {previouslyGone ? (
+            <span className="shrink-0 rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-500 dark:bg-neutral-800 dark:text-neutral-400">
+              曾注销
+            </span>
+          ) : null}
+          {renamed ? (
+            <span className="shrink-0 rounded-full bg-indigo-50 px-2 py-0.5 text-xs text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-400">
+              改过曾用名
+            </span>
+          ) : null}
           {/* 曾用名用**与关注列表页同一个组件**：只显示数量，点击展开浮层看名字。
               已注销账号可以直接在浮层里点选，把卡片名字切换成曾用名。 */}
           {source ? (
@@ -265,8 +285,26 @@ export const VanishedFollowingRow = ({
             之前放在右下角、还按类型换文案，同一列里会同时出现三种写法。 */}
         <div className="mt-1.5 flex items-center justify-between gap-2">
           <p className="text-xs text-gray-400 dark:text-neutral-500">
-            {formatDateTimeMinutes(item.vanishedAt)}{" "}
-            {item.reason === "renamed" ? "最近改名" : "检测到注销"}
+            {formatDateTimeMinutes(
+              status === "gone"
+                ? (source?.goneDetectedAt ?? item.vanishedAt)
+                : status === "unfollowed"
+                  ? (source?.unfollowedDetectedAt ?? item.vanishedAt)
+                  : renamed
+                    ? (source?.nameHistory?.at(-1)?.seenAt ?? item.vanishedAt)
+                    : item.vanishedAt,
+            )}{" "}
+            {status === "gone"
+              ? "检测到注销"
+              : status === "unfollowed"
+                ? "检测到取关"
+                : renamed
+                  ? "最近改名"
+                  : item.reason === "account_gone"
+                    ? "曾注销"
+                    : item.reason === "unfollowed"
+                      ? "曾取关"
+                      : "记录时间"}
           </p>
           <button
             type="button"

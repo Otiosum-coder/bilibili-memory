@@ -5,6 +5,7 @@ import {
   clearFavResourcesByFolder,
   countFavResourcesByFolder,
   deleteFavFolderWithResources,
+  getAllFavResources,
   getFavFolders,
   getFavResources,
 } from "../utils/db";
@@ -45,7 +46,7 @@ import {
   Copy,
 } from "lucide-react";
 import { Pagination } from "../components/Pagination";
-import { ContentSearchBar, type ContentSearchType } from "../components/ContentSearchBar";
+import { ScopedSearchBar, type SearchScope } from "../components/ScopedSearchBar";
 import { buildRecoveryStats } from "../utils/favRecovery";
 import {
   buildResourceCopyText,
@@ -232,8 +233,9 @@ export const Favorites = () => {
   const [loading, setLoading] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [keyword, setKeyword] = useState("");
-  const [searchType, setSearchType] = useState<ContentSearchType>("all");
-  const [isSearchKindDropdownOpen, setIsSearchKindDropdownOpen] = useState(false);
+  const [scope, setScope] = useState<SearchScope>("current");
+  const [allResources, setAllResources] = useState<FavoriteResource[]>([]);
+  const [allResourcesLoading, setAllResourcesLoading] = useState(false);
   const [syncTargetFolder, setSyncTargetFolder] = useState<FavoriteFolder | null>(null);
   const [isAllFoldersSyncOpen, setIsAllFoldersSyncOpen] = useState(false);
   const [clearTargetFolder, setClearTargetFolder] = useState<FavoriteFolder | null>(null);
@@ -714,7 +716,10 @@ export const Favorites = () => {
       const sortedList = list.sort((a, b) => (a.index || 0) - (b.index || 0));
       setResources(sortedList);
       setCurrentPage(1);
-      if (resetSearch) setKeyword("");
+      if (resetSearch) {
+        setKeyword("");
+        setScope("current");
+      }
       return true;
     } catch (error) {
       console.error("加载收藏资源失败", error);
@@ -876,7 +881,6 @@ export const Favorites = () => {
         setResources([]);
         setKeyword("");
         setCurrentPage(1);
-        setIsSearchKindDropdownOpen(false);
       }
 
       toast.success(
@@ -935,7 +939,6 @@ export const Favorites = () => {
         setResources([]);
         setKeyword("");
         setCurrentPage(1);
-        setIsSearchKindDropdownOpen(false);
       }
 
       toast.success(
@@ -958,31 +961,47 @@ export const Favorites = () => {
     }
   };
 
+  const allScopeActive = scope === "all" && keyword.trim().length > 0;
+
+  useEffect(() => {
+    if (scope !== "all") return;
+    let active = true;
+    setAllResourcesLoading(true);
+    getAllFavResources()
+      .then((list) => {
+        if (!active) return;
+        setAllResources(
+          list.slice().sort((a, b) => (b.fav_time || b.ctime || 0) - (a.fav_time || a.ctime || 0)),
+        );
+      })
+      .catch((error) => {
+        console.error("读取全部收藏失败:", error);
+        if (active) toast.error("读取全部收藏失败");
+      })
+      .finally(() => {
+        if (active) setAllResourcesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [scope]);
+
   const filteredResources = useMemo(() => {
-    if (!keyword) return resources;
+    const baseResources = allScopeActive ? allResources : resources;
+    if (!keyword) return baseResources;
     const lowerKeyword = keyword.toLowerCase();
 
-    return resources.filter((item) => {
-      switch (searchType) {
-        case "title":
-          return item.title.toLowerCase().includes(lowerKeyword);
-        case "up":
-          return item.upper?.name.toLowerCase().includes(lowerKeyword);
-        case "bvid":
-          return item.bvid && item.bvid.toLowerCase().includes(lowerKeyword);
-        case "avid":
-          return item.id && String(item.id).includes(lowerKeyword);
-        case "all":
-        default:
-          return (
-            item.title.toLowerCase().includes(lowerKeyword) ||
-            item.upper?.name.toLowerCase().includes(lowerKeyword) ||
-            (item.bvid && item.bvid.toLowerCase().includes(lowerKeyword)) ||
-            (item.id && String(item.id).includes(lowerKeyword))
-          );
-      }
-    });
-  }, [resources, keyword, searchType]);
+    return baseResources.filter(
+      (item) =>
+        item.title.toLowerCase().includes(lowerKeyword) ||
+        item.upper?.name.toLowerCase().includes(lowerKeyword) ||
+        (item.bvid && item.bvid.toLowerCase().includes(lowerKeyword)) ||
+        (item.id && String(item.id).includes(lowerKeyword)),
+    );
+  }, [allResources, allScopeActive, resources, keyword]);
+
+  const folderTitleOf = (item: FavoriteResource): string =>
+    folders.find((folder) => folder.id === item.folder_id)?.title ?? `收藏夹 ID ${item.folder_id}`;
 
   const startIndex = (currentPage - 1) * pageSize;
   const currentResources = filteredResources.slice(startIndex, startIndex + pageSize);
@@ -1227,25 +1246,27 @@ export const Favorites = () => {
             >
               <div className="flex flex-wrap items-center gap-3">
                 <h1 className="flex items-center gap-2 text-xl font-bold">
-                  {selectedFolder?.title}
+                  {allScopeActive ? "全部收藏夹" : selectedFolder?.title}
                   <span className="whitespace-nowrap rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
                     {filteredResources.length} 个内容
                   </span>
-                  {selectedFolder && autoSyncTargetIds.includes(selectedFolder.id) ? (
+                  {!allScopeActive &&
+                  selectedFolder &&
+                  autoSyncTargetIds.includes(selectedFolder.id) ? (
                     <span
                       className="whitespace-nowrap rounded-full bg-blue-50 px-2 py-1 text-[11px] font-normal text-blue-600 animate-pulse dark:bg-blue-500/10 dark:text-blue-400"
                       title="已检测到线上数量更多，正在自动补齐这个收藏夹"
                     >
                       同步中…
                     </span>
-                  ) : mismatchBadge === "hidden" ? (
+                  ) : !allScopeActive && mismatchBadge === "hidden" ? (
                     <span
                       className="whitespace-nowrap rounded-full bg-gray-100 px-2 py-1 text-[11px] font-normal text-gray-500 dark:bg-neutral-800 dark:text-neutral-400"
                       title={`在线收藏夹共 ${selectedFolder?.media_count} 条，本地已有 ${resources.length} 条；已执行过全量同步，剩余差额来自 B站 侧的隐藏/私密收藏，接口无法取回`}
                     >
                       在线 {selectedFolder?.media_count} 条 · 含隐藏条目
                     </span>
-                  ) : mismatchBadge === "pending" ? (
+                  ) : !allScopeActive && mismatchBadge === "pending" ? (
                     <span
                       className="whitespace-nowrap rounded-full bg-amber-50 px-2 py-1 text-[11px] font-normal text-amber-600 dark:bg-amber-500/10 dark:text-amber-400"
                       title={`在线收藏夹共 ${selectedFolder?.media_count} 条，本地已有 ${resources.length} 条；打开收藏夹时会自动补一次增量同步，也可手动执行全量同步尝试补全被隐藏/漏掉的条目`}
@@ -1254,117 +1275,117 @@ export const Favorites = () => {
                     </span>
                   ) : null}
                 </h1>
-                <button
-                  type="button"
-                  onClick={() => setClearTargetFolder(selectedFolder)}
-                  disabled={
-                    !selectedFolder ||
-                    resources.length === 0 ||
-                    loading ||
-                    isClearingFolder ||
-                    isFavoriteSyncing
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-sm font-medium text-red-600 transition-colors hover:border-red-300 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-500/30 dark:bg-neutral-900 dark:text-red-400 dark:hover:border-red-500/50 dark:hover:bg-red-500/10"
-                  title={isFavoriteSyncing ? "收藏夹同步期间不能清空" : "清空当前收藏夹的本地数据"}
-                >
-                  <Trash2 className="h-4 w-4" />
-                  清空
-                </button>
+                {!allScopeActive ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setClearTargetFolder(selectedFolder)}
+                      disabled={
+                        !selectedFolder ||
+                        resources.length === 0 ||
+                        loading ||
+                        isClearingFolder ||
+                        isFavoriteSyncing
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-sm font-medium text-red-600 transition-colors hover:border-red-300 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-red-500/30 dark:bg-neutral-900 dark:text-red-400 dark:hover:border-red-500/50 dark:hover:bg-red-500/10"
+                      title={
+                        isFavoriteSyncing ? "收藏夹同步期间不能清空" : "清空当前收藏夹的本地数据"
+                      }
+                    >
+                      <Trash2 className="h-4 w-4" />
+                      清空
+                    </button>
 
-                <button
-                  type="button"
-                  data-tour="favorites-recover"
-                  onClick={handleRecoverInvalid}
-                  disabled={!selectedFolder || loading || isRecovering || isFavoriteSyncing}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                    recoveryStats.pending > 0
-                      ? "border-transparent bg-[#fb7299] text-white hover:bg-[#e4638a] dark:border-transparent"
-                      : "border-pink-200 bg-white text-pink-600 hover:border-pink-300 hover:bg-pink-50 dark:border-pink-500/30 dark:bg-neutral-900 dark:text-pink-400 dark:hover:border-pink-500/50 dark:hover:bg-pink-500/10"
-                  }`}
-                  title="用第三方档案（biliplus / jijidown）与本地分P标题尝试找回已失效内容的标题与封面。恢复结果会直接覆盖到本页。需要手动点击，不会自动运行"
-                >
-                  <Wand2 className={`h-4 w-4 ${isRecovering ? "animate-pulse" : ""}`} />
-                  {isRecovering
-                    ? recoveryProgress
-                      ? `恢复中 ${recoveryPercent(recoveryProgress)}%`
-                      : "恢复中…"
-                    : "恢复失效内容"}
-                </button>
+                    <button
+                      type="button"
+                      data-tour="favorites-recover"
+                      onClick={handleRecoverInvalid}
+                      disabled={!selectedFolder || loading || isRecovering || isFavoriteSyncing}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                        recoveryStats.pending > 0
+                          ? "border-transparent bg-[#fb7299] text-white hover:bg-[#e4638a] dark:border-transparent"
+                          : "border-pink-200 bg-white text-pink-600 hover:border-pink-300 hover:bg-pink-50 dark:border-pink-500/30 dark:bg-neutral-900 dark:text-pink-400 dark:hover:border-pink-500/50 dark:hover:bg-pink-500/10"
+                      }`}
+                      title="用第三方档案（biliplus / jijidown）与本地分P标题尝试找回已失效内容的标题与封面。恢复结果会直接覆盖到本页。需要手动点击，不会自动运行"
+                    >
+                      <Wand2 className={`h-4 w-4 ${isRecovering ? "animate-pulse" : ""}`} />
+                      {isRecovering
+                        ? recoveryProgress
+                          ? `恢复中 ${recoveryPercent(recoveryProgress)}%`
+                          : "恢复中…"
+                        : "恢复失效内容"}
+                    </button>
 
-                {/* 恢复是长耗时操作（分批请求第三方档案），必须给出可见进度，
-                    否则用户只看到按钮文字变了，分不清是卡死还是慢 */}
-                {isRecovering ? (
-                  <div className="mt-2 w-full">
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-neutral-700">
-                      <div
-                        className="h-full rounded-full bg-[#fb7299] transition-[width] duration-300"
-                        style={{ width: `${recoveryPercent(recoveryProgress)}%` }}
-                      />
-                    </div>
-                    <p className="mt-1 text-xs text-gray-400 dark:text-neutral-500">
-                      {recoveryProgressText(recoveryProgress)}
-                    </p>
-                  </div>
-                ) : null}
+                    {/* 恢复是长耗时操作（分批请求第三方档案），必须给出可见进度，
+                        否则用户只看到按钮文字变了，分不清是卡死还是慢 */}
+                    {isRecovering ? (
+                      <div className="mt-2 w-full">
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-gray-200 dark:bg-neutral-700">
+                          <div
+                            className="h-full rounded-full bg-[#fb7299] transition-[width] duration-300"
+                            style={{ width: `${recoveryPercent(recoveryProgress)}%` }}
+                          />
+                        </div>
+                        <p className="mt-1 text-xs text-gray-400 dark:text-neutral-500">
+                          {recoveryProgressText(recoveryProgress)}
+                        </p>
+                      </div>
+                    ) : null}
 
-                {/* 本地即可算出的诊断数字，无需开控制台就能判断有没有可恢复的内容 */}
-                <span className="text-xs text-gray-400 dark:text-neutral-500">
-                  已失效 {recoveryStats.invalid} 条
-                  {recoveryStats.invalid > 0 ? (
-                    <>
-                      {" · "}已有本地数据 {recoveryStats.intact} 条{" · "}
-                      <span
-                        className={
-                          recoveryStats.pending > 0
-                            ? "font-medium text-pink-500 dark:text-pink-400"
-                            : ""
-                        }
-                      >
-                        待恢复 {recoveryStats.pending} 条
-                      </span>
-                    </>
-                  ) : null}
-                  {recoveryResult
-                    ? ` · 上轮查询 ${recoveryResult.attempted}、恢复 ${recoveryResult.recovered}`
-                    : ""}
-                  {recoveryStats.pending > 0 && !isRecovering && !recoveryResult ? (
-                    <span className="ml-1 font-medium text-[#fb7299]">
-                      ← 点左侧按钮开始恢复（不会自动运行）
+                    {/* 本地即可算出的诊断数字，无需开控制台就能判断有没有可恢复的内容 */}
+                    <span className="text-xs text-gray-400 dark:text-neutral-500">
+                      已失效 {recoveryStats.invalid} 条
+                      {recoveryStats.invalid > 0 ? (
+                        <>
+                          {" · "}已有本地数据 {recoveryStats.intact} 条{" · "}
+                          <span
+                            className={
+                              recoveryStats.pending > 0
+                                ? "font-medium text-pink-500 dark:text-pink-400"
+                                : ""
+                            }
+                          >
+                            待恢复 {recoveryStats.pending} 条
+                          </span>
+                        </>
+                      ) : null}
+                      {recoveryResult
+                        ? ` · 上轮查询 ${recoveryResult.attempted}、恢复 ${recoveryResult.recovered}`
+                        : ""}
+                      {recoveryStats.pending > 0 && !isRecovering && !recoveryResult ? (
+                        <span className="ml-1 font-medium text-[#fb7299]">
+                          ← 点左侧按钮开始恢复（不会自动运行）
+                        </span>
+                      ) : null}
                     </span>
-                  ) : null}
-                </span>
+                  </>
+                ) : null}
               </div>
 
-              <ContentSearchBar
+              <ScopedSearchBar
                 className="w-full md:max-w-xl"
-                searchType={searchType}
-                onSearchTypeChange={(type) => {
-                  setSearchType(type);
+                scope={scope}
+                onScopeChange={(value) => {
+                  setScope(value);
                   setCurrentPage(1);
                 }}
-                isMenuOpen={isSearchKindDropdownOpen}
-                onMenuOpenChange={setIsSearchKindDropdownOpen}
                 keyword={keyword}
                 onKeywordChange={(value) => {
                   setKeyword(value);
                   setCurrentPage(1);
                 }}
-                placeholder={
-                  searchType === "bvid"
-                    ? "输入 BV 号"
-                    : searchType === "avid"
-                      ? "输入 AV 号"
-                      : searchType === "up"
-                        ? "输入 UP 主名称"
-                        : "搜索..."
-                }
+                onClear={() => {
+                  setKeyword("");
+                  setCurrentPage(1);
+                }}
+                placeholder="搜索标题、UP 主、BV 号…"
                 ariaLabel="搜索收藏夹内容"
               />
             </div>
           )}
 
           <div className="w-full">
-            {loading ? (
+            {loading || (allScopeActive && allResourcesLoading) ? (
               <div className="text-center py-10 text-gray-500 dark:text-neutral-400">加载中...</div>
             ) : (
               <>
@@ -1440,6 +1461,14 @@ export const Favorites = () => {
                                   {item.title}
                                 </h3>
                               </div>
+                              {allScopeActive ? (
+                                <p
+                                  className="mt-1 truncate text-[11px] text-gray-400 dark:text-neutral-500"
+                                  title={folderTitleOf(item)}
+                                >
+                                  收藏夹：{folderTitleOf(item)}
+                                </p>
+                              ) : null}
                               <div className="flex justify-between items-center text-gray-500 dark:text-neutral-400 text-xs mt-2">
                                 <span
                                   onClick={(e) => {

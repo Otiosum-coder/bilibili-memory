@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { getArchiveDisplayTime } from "../components/vanished/archiveModel";
 import {
   buildCollectionArchiveItem,
   buildFavoriteArchiveItem,
@@ -126,7 +127,11 @@ describe("构造档案条目", () => {
   });
 
   it("合集：记录 collection_removed 这个专属原因", () => {
-    const item = buildCollectionArchiveItem(makeCollectionResource("300-42"), "collection_removed", NOW);
+    const item = buildCollectionArchiveItem(
+      makeCollectionResource("300-42"),
+      "collection_removed",
+      NOW,
+    );
     expect(item.kind).toBe("collection");
     expect(item.source).toBe("collections");
     expect(item.reason).toBe("collection_removed");
@@ -173,7 +178,11 @@ describe("构造档案条目", () => {
   });
 
   it("重复归档时 vanishedAt 保留最早那次，不随后续同步漂移", () => {
-    const first = buildCollectionArchiveItem(makeCollectionResource("300-1"), "unknown", NOW - 3 * DAY);
+    const first = buildCollectionArchiveItem(
+      makeCollectionResource("300-1"),
+      "unknown",
+      NOW - 3 * DAY,
+    );
     const again = buildCollectionArchiveItem(
       makeCollectionResource("300-1"),
       "content_deleted",
@@ -206,14 +215,18 @@ describe("构造档案条目", () => {
 
 describe("互动是否该进档案", () => {
   it("只有稿件本身查不到才归档——掉出窗口与未判定都不算", () => {
-    expect(shouldArchiveInteraction(makeInteraction("like", "BV1", { state: "listed" }))).toBe(false);
+    expect(shouldArchiveInteraction(makeInteraction("like", "BV1", { state: "listed" }))).toBe(
+      false,
+    );
     expect(shouldArchiveInteraction(makeInteraction("like", "BV1", { state: "retained" }))).toBe(
       false,
     );
     expect(shouldArchiveInteraction(makeInteraction("like", "BV1", { state: "unlisted" }))).toBe(
       false,
     );
-    expect(shouldArchiveInteraction(makeInteraction("like", "BV1", { state: "ended" }))).toBe(false);
+    expect(shouldArchiveInteraction(makeInteraction("like", "BV1", { state: "ended" }))).toBe(
+      false,
+    );
     expect(
       shouldArchiveInteraction(makeInteraction("like", "BV1", { state: "content_deleted" })),
     ).toBe(true);
@@ -223,13 +236,15 @@ describe("互动是否该进档案", () => {
   });
 
   it("原因映射与状态一一对应", () => {
-    expect(resolveInteractionArchiveReason(makeInteraction("like", "BV1", { state: "content_deleted" }))).toBe(
-      "content_deleted",
-    );
-    expect(resolveInteractionArchiveReason(makeInteraction("like", "BV1", { state: "content_hidden" }))).toBe(
-      "content_hidden",
-    );
-    expect(resolveInteractionArchiveReason(makeInteraction("like", "BV1", { state: "retained" }))).toBeNull();
+    expect(
+      resolveInteractionArchiveReason(makeInteraction("like", "BV1", { state: "content_deleted" })),
+    ).toBe("content_deleted");
+    expect(
+      resolveInteractionArchiveReason(makeInteraction("like", "BV1", { state: "content_hidden" })),
+    ).toBe("content_hidden");
+    expect(
+      resolveInteractionArchiveReason(makeInteraction("like", "BV1", { state: "retained" })),
+    ).toBeNull();
   });
 });
 
@@ -319,24 +334,24 @@ describe("collectLiveVanishArchive：从源记录读时派生", () => {
     expect(items[0].source).toBe("favorites");
   });
 
-  it("关注：只汇出已注销，取关不算消失（人还在 B 站）", () => {
+  it("关注：汇出已取关和已注销记录，并保留首次检测时间", () => {
     const items = collectLiveVanishArchive({
       favorites: [],
       collections: [],
       following: [
         makeFollowing(1, { status: "following" }),
-        makeFollowing(2, { status: "unfollowed" }),
+        makeFollowing(2, { status: "unfollowed", unfollowedDetectedAt: NOW - 2 * DAY }),
         makeFollowing(3, { status: "gone", goneDetectedAt: NOW - DAY }),
       ],
       interactions: [],
       isInvalidated: never,
     });
-    expect(items.map((item) => item.sourceId)).toEqual(["3"]);
-    // 时间取首次判定注销的时刻，而不是"现在"
-    expect(items[0].vanishedAt).toBe(NOW - DAY);
+    expect(items.map((item) => item.sourceId)).toEqual(["2", "3"]);
+    expect(items.map((item) => item.reason)).toEqual(["unfollowed", "account_gone"]);
+    expect(items.map((item) => item.vanishedAt)).toEqual([NOW - 2 * DAY, NOW - DAY]);
   });
 
-  it("关注：什么都没观测到的注销账号不进档案（只有 UID，没有有效信息）", () => {
+  it("关注：即使只有 UID 也显示在注销视图", () => {
     const bare = makeFollowing(9, {
       status: "gone",
       name: "",
@@ -361,11 +376,93 @@ describe("collectLiveVanishArchive：从源记录读时派生", () => {
       isInvalidated: never,
     });
 
-    // 只有 UID 的那个被排除；有名字或改过名的留下
-    expect(items.map((item) => item.sourceId)).toEqual(["10", "11"]);
+    expect(items.map((item) => item.sourceId)).toEqual(["9", "10", "11"]);
+    // 后台持久化仍只保留有额外资料的账号；页面读时派生则覆盖全部状态记录。
     expect(isWorthArchiving(bare)).toBe(false);
     expect(isWorthArchiving(withName)).toBe(true);
     expect(isWorthArchiving(withHistory)).toBe(true);
+  });
+
+  it("关注：一个 UID 只派生一条记录，改名视图可和状态视图重叠", () => {
+    const unfollowedRenamed = makeFollowing(20, {
+      status: "unfollowed",
+      unfollowedDetectedAt: NOW - 4 * DAY,
+      nameHistory: [
+        { name: "旧名", seenAt: NOW - 20 * DAY },
+        { name: "新名", seenAt: NOW - 10 * DAY },
+      ],
+    });
+    const goneRenamed = makeFollowing(21, {
+      status: "gone",
+      goneDetectedAt: NOW - DAY,
+      nameHistory: [
+        { name: "旧名", seenAt: NOW - 20 * DAY },
+        { name: "新名", seenAt: NOW - 10 * DAY },
+      ],
+    });
+    const currentlyFollowingRenamed = makeFollowing(22, {
+      nameHistory: [
+        { name: "旧名", seenAt: NOW - 20 * DAY },
+        { name: "新名", seenAt: NOW - 10 * DAY },
+      ],
+    });
+
+    const items = collectLiveVanishArchive({
+      favorites: [],
+      collections: [],
+      following: [unfollowedRenamed, goneRenamed, currentlyFollowingRenamed],
+      interactions: [],
+      isInvalidated: never,
+    });
+
+    expect(items.map((item) => item.sourceId)).toEqual(["20", "21", "22"]);
+    expect(items.map((item) => item.reason)).toEqual(["unfollowed", "account_gone", "renamed"]);
+    expect(items.every((item) => item.kind === "following")).toBe(true);
+  });
+
+  it("关注：重新关注后仍从事件历史保留取关、注销和改名记录", () => {
+    const items = collectLiveVanishArchive({
+      favorites: [],
+      collections: [],
+      following: [makeFollowing(30), makeFollowing(31), makeFollowing(32)],
+      followingEvents: [
+        {
+          event_id: "unfollowed:30:2026-10-01",
+          type: "unfollowed",
+          mid: 30,
+          day: "2026-10-01",
+          occurred_at: NOW - 5 * DAY,
+          name: "UP_30",
+        },
+        {
+          event_id: "account_gone:31:2026-10-02",
+          type: "account_gone",
+          mid: 31,
+          day: "2026-10-02",
+          occurred_at: NOW - 4 * DAY,
+          name: "UP_31",
+        },
+        {
+          event_id: "renamed:32:2026-10-03",
+          type: "renamed",
+          mid: 32,
+          day: "2026-10-03",
+          occurred_at: NOW - 3 * DAY,
+          name: "新名",
+          previous_name: "旧名",
+        },
+      ],
+      interactions: [],
+      isInvalidated: never,
+    });
+
+    expect(items.map((item) => item.sourceId)).toEqual(["30", "31", "32"]);
+    expect(items.map((item) => item.reason)).toEqual(["unfollowed", "account_gone", "renamed"]);
+    expect(items.map((item) => item.vanishedAt)).toEqual([
+      NOW - 5 * DAY,
+      NOW - 4 * DAY,
+      NOW - 3 * DAY,
+    ]);
   });
 
   it("互动：只有稿件本身查不到的才汇出，掉出窗口与未判定都不算", () => {
@@ -377,7 +474,10 @@ describe("collectLiveVanishArchive：从源记录读时派生", () => {
         makeInteraction("like", "BV1", { state: "retained" }),
         makeInteraction("like", "BV2", { state: "unlisted" }),
         makeInteraction("like", "BV3", { state: "ended" }),
-        makeInteraction("coin", "BV4", { state: "content_deleted", endedDetectedAt: NOW - 2 * DAY }),
+        makeInteraction("coin", "BV4", {
+          state: "content_deleted",
+          endedDetectedAt: NOW - 2 * DAY,
+        }),
         makeInteraction("like", "BV5", { state: "content_hidden" }),
       ],
       isInvalidated: never,
@@ -467,5 +567,59 @@ describe("mergeRestoredFavorite", () => {
   it("没有当前记录时直接返回快照", () => {
     const snapshot = makeFav(3);
     expect(mergeRestoredFavorite(snapshot, undefined)).toBe(snapshot);
+  });
+});
+
+describe("getArchiveDisplayTime", () => {
+  it("收藏优先取收藏时间，缺失时才回退发布时间", () => {
+    const withFavTime = buildFavoriteArchiveItem(
+      makeFav(1, { fav_time: 1_700_000_000, pubtime: 1_600_000_000 }),
+      "removed_by_uploader",
+      NOW,
+    );
+    expect(getArchiveDisplayTime(withFavTime)).toEqual({
+      at: 1_700_000_000_000,
+      label: "收藏时间",
+    });
+
+    const withoutFavTime = buildFavoriteArchiveItem(
+      makeFav(2, { fav_time: 0, pubtime: 1_600_000_000 }),
+      "removed_by_uploader",
+      NOW,
+    );
+    expect(getArchiveDisplayTime(withoutFavTime)).toEqual({
+      at: 1_600_000_000_000,
+      label: "发布时间",
+    });
+  });
+
+  it("互动优先取互动时间，合集取发布时间", () => {
+    const interaction = buildInteractionArchiveItem(
+      makeInteraction("like", "BV1aa411c7m1", {
+        interactedAt: NOW,
+        pubdate: 1_600_000_000,
+      }),
+      "content_deleted",
+      NOW,
+    );
+    expect(getArchiveDisplayTime(interaction)).toEqual({
+      at: NOW,
+      label: "互动时间",
+    });
+
+    const collection = buildCollectionArchiveItem(
+      makeCollectionResource("300-42", { pubdate: 1_600_000_000 }),
+      "removed_by_uploader",
+      NOW,
+    );
+    expect(getArchiveDisplayTime(collection)).toEqual({
+      at: 1_600_000_000_000,
+      label: "发布时间",
+    });
+  });
+
+  it("关注类没有稿件时间，返回 null", () => {
+    const following = buildFollowingArchiveItem(makeFollowing(9), "unfollowed", NOW);
+    expect(getArchiveDisplayTime(following)).toBeNull();
   });
 });

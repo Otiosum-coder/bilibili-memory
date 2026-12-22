@@ -1,5 +1,5 @@
-import { useId, useState, type ReactNode } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { useId, useState } from "react";
+import { ChevronDown } from "lucide-react";
 
 export interface SortMenuOption<T extends string> {
   value: T;
@@ -12,9 +12,8 @@ interface SortMenuProps<T extends string> {
   options: Array<SortMenuOption<T>>;
   onChange: (value: T) => void;
   ariaLabel: string;
-  leadingIcon?: ReactNode;
-  showCheck?: boolean;
   menuWidthClass?: string;
+  triggerClassName?: string;
 }
 
 /** 列表/卡片页统一的排序下拉：触发器 + 遮罩关闭 + 选项菜单。 */
@@ -23,13 +22,19 @@ export const SortMenu = <T extends string>({
   options,
   onChange,
   ariaLabel,
-  leadingIcon,
-  showCheck = false,
   menuWidthClass = "w-44",
+  triggerClassName = "",
 }: SortMenuProps<T>) => {
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const selected = options.find((option) => option.value === value);
+  const triggerClasses = [
+    "flex items-center gap-1.5 rounded-full border bg-gray-50 py-1.5 pl-2.5 pr-2.5 text-sm transition-colors focus:outline-none dark:bg-neutral-800",
+    open
+      ? "border-pink-400 text-pink-600 dark:border-pink-500/50 dark:text-pink-400"
+      : "border-gray-200 text-gray-700 hover:border-pink-300 dark:border-neutral-700 dark:text-neutral-100 dark:hover:border-pink-500/50",
+    triggerClassName,
+  ].join(" ");
 
   return (
     <div className="relative">
@@ -40,13 +45,8 @@ export const SortMenu = <T extends string>({
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         aria-label={ariaLabel}
-        className={`flex items-center gap-1.5 rounded-full border bg-gray-50 py-1.5 pl-2.5 pr-2.5 text-sm transition-colors focus:outline-none dark:bg-neutral-800 ${
-          open
-            ? "border-pink-400 text-pink-600 dark:border-pink-500/50 dark:text-pink-400"
-            : "border-gray-200 text-gray-700 hover:border-pink-300 dark:border-neutral-700 dark:text-neutral-100 dark:hover:border-pink-500/50"
-        }`}
+        className={triggerClasses}
       >
-        {leadingIcon}
         <span className="whitespace-nowrap">{selected?.label ?? "排序"}</span>
         <ChevronDown
           className={`h-3.5 w-3.5 text-gray-400 transition-transform dark:text-neutral-500 ${
@@ -90,7 +90,6 @@ export const SortMenu = <T extends string>({
                   }`}
                 >
                   <span>{option.label}</span>
-                  {showCheck && active ? <Check className="h-4 w-4" aria-hidden="true" /> : null}
                 </button>
               );
             })}

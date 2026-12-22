@@ -1,18 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import toast from "react-hot-toast";
-import {
-  CheckSquare,
-  ChevronDown,
-  Heart,
-  RefreshCw,
-  Sparkles,
-  Square,
-  ThumbsUp,
-} from "lucide-react";
+import { CheckSquare, Heart, Info, RefreshCw, Square, ThumbsUp } from "lucide-react";
 import { Pagination } from "../components/Pagination";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { FilterListItem } from "../components/FilterListItem";
-import { SortMenu } from "../components/SortMenu";
 import {
   SEARCH_INPUT_FIELD_CLASS,
   SEARCH_INPUT_PILL_CLASS,
@@ -39,28 +30,12 @@ import {
   paginateInteractions,
   queryInteractions,
   type InteractionFilter,
-  type InteractionSort,
 } from "../utils/interactionQuery";
 import { getStorageValue } from "../utils/storage";
 import type { InteractionItem, InteractionState, InteractionType } from "../utils/types";
 import type { InteractionSyncProgress } from "../utils/interactionSync";
 
 const PAGE_SIZE = 24;
-
-const SORTS: Array<{ value: InteractionSort; label: string; hint?: string }> = [
-  { value: "date_desc", label: "日期新→旧" },
-  { value: "date_asc", label: "日期旧→新" },
-  {
-    value: "duration_desc",
-    label: "时长长→短",
-    hint: "时长未知的记录（早期抓到的）统一排在最后。",
-  },
-  {
-    value: "duration_asc",
-    label: "时长短→长",
-    hint: "时长未知的记录（早期抓到的）统一排在最后。",
-  },
-];
 
 /**
  * 类型图标一律照 B 站自己的设计来（这版是第三次改，前两版的教训都记在这）：
@@ -320,9 +295,6 @@ const Interactions = () => {
   const [type, setType] = useState<InteractionType>("like");
   const [state, setState] = useState<InteractionFilter>("all");
   const [keyword, setKeyword] = useState("");
-  // 排序偏好刻意不持久化：这页的默认视角就是"最相关的那批排前面"，
-  // 每次进来都从日期新→旧开始，避免上一次的时长排序把新记录压到看不见的地方。
-  const [sort, setSort] = useState<InteractionSort>("date_desc");
   const [currentPage, setCurrentPage] = useState(1);
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null);
   const [progress, setProgress] = useState<InteractionSyncProgress | null>(null);
@@ -376,8 +348,8 @@ const Interactions = () => {
   );
 
   const filtered = useMemo(
-    () => queryInteractions({ items: visibleItems, keyword, type, state, sort }),
-    [visibleItems, keyword, type, state, sort],
+    () => queryInteractions({ items: visibleItems, keyword, type, state }),
+    [visibleItems, keyword, type, state],
   );
 
   /**
@@ -474,16 +446,43 @@ const Interactions = () => {
             <Heart className="h-5 w-5 shrink-0 text-pink-500" />
             <span className="truncate">互动记录</span>
           </h2>
-          <button
-            type="button"
-            title="立即同步点赞与投币记录"
-            aria-label="立即同步点赞与投币记录"
-            onClick={handleSync}
-            disabled={syncing}
-            className="shrink-0 rounded-md p-2 text-gray-500 transition-colors hover:bg-gray-100 hover:text-pink-500 disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-pink-400"
-          >
-            <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <details className="group relative">
+              <summary
+                aria-label="关于互动记录"
+                title="关于互动记录"
+                className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-gray-100 hover:text-pink-500 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-pink-400 [&::-webkit-details-marker]:hidden"
+              >
+                <Info className="h-4 w-4" aria-hidden="true" />
+              </summary>
+              <div className="absolute left-0 top-full z-30 mt-2 w-72 max-w-[calc(100vw-3rem)] rounded-xl border border-gray-200 bg-white p-4 text-xs font-normal leading-relaxed text-gray-600 shadow-xl dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
+                <p className="font-medium text-gray-800 dark:text-neutral-100">
+                  B 站只展示最近 20 条，已记录的点赞和投币会保留在本地。
+                </p>
+                <p className="mt-2">
+                  <strong>点赞：</strong>
+                  没有实际点赞时间，首次同步的记录标为「早期」，之后显示本地首次记录日期。
+                </p>
+                <p className="mt-2">
+                  <strong>投币：</strong>
+                  优先显示实际投币时间，缺失时使用本地首次记录日期。
+                </p>
+                <p className="mt-2">
+                  日期排序以右下角的日期为准。左上角是互动类型，右上角是异常状态，无法确认时标为「未判定」。悬停可查看更多信息。
+                </p>
+              </div>
+            </details>
+            <button
+              type="button"
+              title="立即同步点赞与投币记录"
+              aria-label="立即同步点赞与投币记录"
+              onClick={handleSync}
+              disabled={syncing}
+              className="shrink-0 rounded-md p-2 text-gray-500 transition-colors hover:bg-gray-100 hover:text-pink-500 disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-pink-400"
+            >
+              <RefreshCw className={`h-4 w-4 ${syncing ? "animate-spin" : ""}`} />
+            </button>
+          </div>
         </div>
 
         <nav className="flex-1 overflow-y-auto p-2">
@@ -556,32 +555,6 @@ const Interactions = () => {
       {/* 主区域 */}
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1500px] px-6 py-5 lg:px-10">
-          {/* 这个页面存在的理由，必须写清楚：不写用户不知道 B 站那边已经把数据删了 */}
-          <details className="group mb-4 rounded-xl border border-pink-200/60 bg-pink-50/60 text-[13px] leading-6 text-gray-700 dark:border-pink-500/20 dark:bg-pink-500/5 dark:text-neutral-200">
-            <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 [&::-webkit-details-marker]:hidden">
-              <span className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 shrink-0 text-pink-500" aria-hidden="true" />B
-                站只展示最近 20 条，已记录的点赞和投币会保留在本地。
-              </span>
-              <span className="ml-auto inline-flex items-center gap-1 font-medium text-pink-700 dark:text-pink-300">
-                这些日期是怎么来的？
-                <ChevronDown className="h-4 w-4 group-open:rotate-180" aria-hidden="true" />
-              </span>
-            </summary>
-            <div className="mx-4 space-y-1 border-t border-pink-200/60 py-3 dark:border-pink-500/20">
-              <p>
-                <strong>点赞：</strong>
-                没有实际点赞时间，首次同步的记录标为「早期」，之后显示本地首次记录日期。
-              </p>
-              <p>
-                <strong>投币：</strong>优先显示实际投币时间，缺失时使用本地首次记录日期。
-              </p>
-              <p>
-                日期排序以右下角的日期为准。左上角是互动类型，右上角是异常状态，无法确认时标为「未判定」。悬停可查看更多信息。
-              </p>
-            </div>
-          </details>
-
           <div className="ui-filter-bar mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm dark:border-neutral-800 dark:bg-neutral-900 2xl:flex-row 2xl:items-center">
             <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
               {INTERACTION_TYPE_LABEL[type]}
@@ -605,20 +578,6 @@ const Interactions = () => {
                 }}
                 placeholder="搜索标题、原名或 UP 主…"
                 ariaLabel="搜索互动记录"
-              />
-
-              <SortMenu
-                value={sort}
-                options={SORTS.map((option) => ({
-                  value: option.value,
-                  label: option.label,
-                  hint: option.hint,
-                }))}
-                onChange={(value) => {
-                  setSort(value);
-                  setCurrentPage(1);
-                }}
-                ariaLabel="排序互动记录"
               />
 
               {/* 管理入口放在「立即同步」旁边：侧边栏底部那个位置在长列表里

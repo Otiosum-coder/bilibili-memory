@@ -146,7 +146,7 @@ export const VanishedCard = ({
   const duration = isFollowing
     ? ""
     : formatInteractionDuration(item.duration ?? snapshotDuration(item));
-  // 卡片右下角展示内容自身时间（发布时间 → 收藏时间），归档时间放进 tooltip
+  // 卡片右下角展示内容自身时间（收藏/互动时间优先，缺省回退发布时间），归档时间放进 tooltip
   const displayTime = isFollowing ? null : getArchiveDisplayTime(item);
 
   // 只有"可能仍然可访问"的条目才给链接：其余点开只会看到错误页

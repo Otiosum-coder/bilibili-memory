@@ -42,10 +42,7 @@ const INTERACTION_STATE_LABEL_BASE: Record<Exclude<InteractionState, "retained">
  * 状态角标文案。`retained` 表示「已掉出 B 站最近 20 条列表，但核查证明互动仍在」，
  * 点赞说「点赞过」、投币说「投币过」——含义相同，但对投币记录写「点赞过」会误导。
  */
-export const getInteractionStateLabel = (
-  type: InteractionType,
-  state: InteractionState,
-): string =>
+export const getInteractionStateLabel = (type: InteractionType, state: InteractionState): string =>
   state === "retained"
     ? type === "like"
       ? "点赞过"
@@ -156,24 +153,16 @@ export const buildInteractionStats = (items: InteractionItem[]): InteractionStat
 };
 
 /**
- * 排序只有四档，全部由**卡片上能看到的那个日期**和时长派生。
+ * 列表固定按「最新互动」排序（`interactedAt` 新→旧），不提供手动排序。
  *
- * 评审结论（别随手加回去）：
- * - `recorded_*`（按入库时间）已删除。它与日期排序在界面上是同一件事：
- *   点赞的"日期"本来就取自首次记录时间，投币才可能有更早的真实投币时间，
- *   摆两个入口只会让用户切来切去却看不出差别。
- * - `author_asc` / `title_asc` 已删除。这页是**检索**场景（搜索框能直达标题、
- *   原名、UP 主），而它还是分页的——按作者或标题排序会把同一位 UP 的记录
- *   打散到不同页，归拢效果根本看不见。
+ * 之前的时长、发布时间、按作者/标题等排序项都已删除：这页是检索场景，
+ * 打开时最关心的是最近互动过的内容；其他维度用搜索或收藏档案看更直接。
  */
-export type InteractionSort = "date_desc" | "date_asc" | "duration_desc" | "duration_asc";
-
 export interface InteractionQueryInput {
   items: InteractionItem[];
   keyword?: string;
   type?: InteractionType | "all";
   state?: InteractionFilter;
-  sort?: InteractionSort;
 }
 
 /** 搜索范围包含 `firstTitle`：稿件改名后，用户记得住的往往是当时那个标题 */
@@ -210,29 +199,28 @@ const timeOf = (item: InteractionItem): number =>
   Number.isFinite(item.interactedAt) ? item.interactedAt : 0;
 
 /**
- * 日期排序的次序键。每一级都是**显式比较**，不写 `a - b || ...` 那种链式简写：
+ * 日期排序的次序键（固定新→旧）。每一级都是**显式比较**，不写 `a - b || ...` 那种链式简写：
  * 值域里存在 NaN / undefined（见 `rankOf` 的说明）时，减法的结果也是 NaN，
  * 而 NaN 是 falsy，会静默落到下一级——"未知"和"相等"就混成了同一件事。
  *
  * 层级与方向：
  * 1. `interactedAt`——卡片上那一格（投币是接口给的真实时间，点赞是首次记录时刻），
- *    跟随 `ascending`；这是唯一的"主方向"
+ *    降序排列（新→旧），时间未知（0）自然沉底
  * 2. `listRank`——接口给的在线名次。**无论哪个方向都按正序**（rank 0 最新排最前）。
  *    首轮那批记录的 `interactedAt` 完全相等，顺序全靠它；而 B 站那份列表本身就是
  *    按互动时间倒序给的，正序即"原样"。曾经为了追求"两个方向严格互为逆序"把它一起
  *    反转，结果那一屏的次序跟 B 站列表刚好相反——用户一眼就看出来了。
- * 3. `bvid` 字典序——前两级都并列时的兜底，跟随 `ascending`。三级合起来对**任意**
+ * 3. `bvid` 字典序——前两级都并列时的兜底（同样降序）。三级合起来对**任意**
  *    取值都给出全序，所以结果与输入顺序无关。
  */
-const compareByDate = (a: InteractionItem, b: InteractionItem, ascending: boolean): number => {
-  const order = (first: number | string, second: number | string, ascending: boolean): number => {
+const compareByDate = (a: InteractionItem, b: InteractionItem): number => {
+  const descending = (first: number | string, second: number | string): number => {
     if (first === second) return 0;
-    const lower = first < second;
-    return (ascending ? lower : !lower) ? -1 : 1;
+    return first < second ? 1 : -1;
   };
 
   // 主方向
-  const primary = order(timeOf(a), timeOf(b), ascending);
+  const primary = descending(timeOf(a), timeOf(b));
   if (primary !== 0) return primary;
 
   // 并列：名次一律正序（rank 小 = 更新 = 在前）。
@@ -242,38 +230,7 @@ const compareByDate = (a: InteractionItem, b: InteractionItem, ascending: boolea
   const rightRank = rankOf(b);
   if (leftRank !== rightRank) return leftRank < rightRank ? -1 : 1;
 
-  // 兜底也要跟随主方向。这里**必须显式传 `ascending`**：
-  // 漏掉就会让 `ascending` 变成 undefined，`order` 恒走降序分支，
-  // 于是 `cmp(a,b)` 与 `cmp(b,a)` 可能同时返回 -1——比较器不再满足反对称性，
-  // 排序结果直接错乱。这个坑真实发生过（首轮基线那批记录次序颠倒）。
-  return order(a.bvid, b.bvid, ascending);
-};
-
-/**
- * 时长排序：**时长为未知（0）的条目恒排末尾**，与升降序无关。
- *
- * 早期记录与探测失败的条目 `duration` 为 0，那是"不知道"而不是"最短"，
- * 放任它排到"时长长→短"的最前面（或者"短→长"的第一屏）都是在制造假象。
- *
- * 时长**相等**时（批量同步回来的记录时长撞在一起很常见，未知时长也算一种"相等"）
- * 一律按**日期新→旧**收尾，不跟着升降序翻转：否则同一批数据在两种时长排序下的
- * 内部次序会互相矛盾，用户切一下方向会觉得列表被重新洗过。
- */
-const compareByDuration = (a: InteractionItem, b: InteractionItem, ascending: boolean): number => {
-  const left = a.duration > 0 ? a.duration : 0;
-  const right = b.duration > 0 ? b.duration : 0;
-
-  // 未知时长永远沉底，不参与"最长/最短"的竞争
-  if (left === 0 && right === 0) return compareByDate(a, b, false);
-  if (left === 0) return 1;
-  if (right === 0) return -1;
-
-  if (left !== right) {
-    const shorter = left < right;
-    return (ascending ? shorter : !shorter) ? -1 : 1;
-  }
-
-  return compareByDate(a, b, false);
+  return descending(a.bvid, b.bvid);
 };
 
 /**
@@ -290,20 +247,6 @@ const sortBy = (
   items: InteractionItem[],
   compare: (a: InteractionItem, b: InteractionItem) => number,
 ): InteractionItem[] => items.slice().sort(compare);
-
-const compareInteractions = (a: InteractionItem, b: InteractionItem, sort: InteractionSort): number => {
-  switch (sort) {
-    case "date_asc":
-      return compareByDate(a, b, true);
-    case "duration_desc":
-      return compareByDuration(a, b, false);
-    case "duration_asc":
-      return compareByDuration(a, b, true);
-    case "date_desc":
-    default:
-      return compareByDate(a, b, false);
-  }
-};
 
 /** 统计筛选标签的数量：只应用类型和搜索条件，不为计数生成排序副本。 */
 export const countInteractionStates = (
@@ -329,7 +272,6 @@ export const queryInteractions = (input: InteractionQueryInput): InteractionItem
   const term = (input.keyword ?? "").trim().toLowerCase();
   const type = input.type ?? "all";
   const state = input.state ?? "all";
-  const sort = input.sort ?? "date_desc";
 
   // `sortBy` 内部自己 slice，`input.items`（页面的 state）不会被原地改动。
   const filtered = input.items.filter((item) => {
@@ -340,7 +282,7 @@ export const queryInteractions = (input: InteractionQueryInput): InteractionItem
     return matchKeyword(item, term);
   });
 
-  return sortBy(filtered, (a, b) => compareInteractions(a, b, sort));
+  return sortBy(filtered, compareByDate);
 };
 
 export interface InteractionPage<T> {
@@ -450,10 +392,7 @@ export interface InteractionDetail {
  *   而"两枚硬币叠在一起"的图标和 `×2` 前缀都只会让卡片变吵。
  *   枚数仍然照常写进数据与备份（`item.coins`），只是不展示——以后想用随时能加回来。
  */
-export const buildInteractionDetail = (
-  item: InteractionItem,
-  now: number,
-): InteractionDetail => {
+export const buildInteractionDetail = (item: InteractionItem, now: number): InteractionDetail => {
   const relative = (at: number): string => {
     const text = formatInteractionTime(at, now);
     return text ? `（${text}）` : "";

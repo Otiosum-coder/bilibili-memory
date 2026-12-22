@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
-  ArrowDownUp,
   CheckSquare,
   ChevronDown,
   ExternalLink,
   Inbox,
+  Info,
   Layers,
   LayoutGrid,
   List,
@@ -25,6 +25,7 @@ import {
   getAllFavFolders,
   getAllFavResources,
   getAllFollowing,
+  getAllFollowingEvents,
   getAllInteractions,
   getAllVanishArchive,
   getAllVanishedFavResources,
@@ -37,22 +38,14 @@ import { isInvalidatedResource } from "../utils/favVanishedDiff";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Modal } from "../components/Modal";
 import { formatDate, formatDateTimeMinutes } from "../utils/format";
-import {
-  SEARCH_INPUT_FIELD_CLASS,
-  SEARCH_INPUT_PILL_CLASS,
-  SearchInput,
-} from "../components/SearchInput";
+import { ScopedSearchBar, type SearchScope } from "../components/ScopedSearchBar";
 import { FilterListItem } from "../components/FilterListItem";
-import { SortMenu } from "../components/SortMenu";
 import { NameTimeline, VanishedCard } from "../components/vanished/archiveCards";
 import {
-  REASONS,
   SOURCES,
   buildSnapshotRows,
   copyBvid,
-  sortCollectionArchives,
-  sortVanishArchiveItems,
-  type VanishArchiveSort,
+  getArchiveDisplayTime,
 } from "../components/vanished/archiveModel";
 import {
   CollectionArchiveCard,
@@ -60,7 +53,6 @@ import {
   snapshotAsFollowing,
 } from "../components/vanished/followingArchiveCards";
 import { PLACEHOLDER_COVER_PATH } from "../utils/imageUrl";
-import { resolveDisplayNameInfo } from "../utils/followingQuery";
 import {
   VANISH_ARCHIVE_REASON_LABEL,
   VANISH_KIND_LABEL,
@@ -72,15 +64,15 @@ import {
   mergeVanishArchive,
   normalizeArchiveReasons,
   queryVanishArchive,
-  type VanishArchiveFilter,
 } from "../utils/vanishArchive";
 import type {
   CollectionArchive,
   FavoriteFolder,
+  FollowingEvent,
+  FollowingEventType,
   FollowingItem,
   SubscribedCollectionResource,
   VanishArchiveItem,
-  VanishArchiveReason,
   VanishArchiveSource,
 } from "../utils/types";
 
@@ -94,13 +86,42 @@ const VANISH_PAGE_SIZE = 48;
  */
 const DELETE_CONFIRM_WAIT_SECONDS = 5;
 
-const SORTS: Array<{ key: VanishArchiveSort; label: string }> = [
-  { key: "pubtime_desc", label: "时间 新→旧" },
-  { key: "pubtime_asc", label: "时间 旧→新" },
-  { key: "vanished_desc", label: "最近消失" },
-  { key: "vanished_asc", label: "最早消失" },
-  { key: "title_asc", label: "标题 A→Z" },
+type FollowingArchiveView = "unfollowed" | "gone" | "renamed";
+type InteractionArchiveView = "like" | "coin";
+
+const FOLLOWING_ARCHIVE_VIEWS: Array<{ value: FollowingArchiveView; label: string }> = [
+  { value: "unfollowed", label: "已取关" },
+  { value: "gone", label: "已注销" },
+  { value: "renamed", label: "改名记录" },
 ];
+
+const matchesFollowingArchiveView = (
+  item: VanishArchiveItem,
+  view: FollowingArchiveView,
+  live?: FollowingItem,
+  eventTypes?: ReadonlySet<FollowingEventType>,
+): boolean => {
+  const following = live ?? snapshotAsFollowing(item);
+  if (view === "renamed") {
+    return (
+      (following?.nameHistory?.length ?? 0) > 1 ||
+      eventTypes?.has("renamed") === true ||
+      item.reason === "renamed"
+    );
+  }
+  if (view === "gone") {
+    return (
+      following?.status === "gone" ||
+      eventTypes?.has("account_gone") === true ||
+      item.reason === "account_gone"
+    );
+  }
+  return (
+    following?.status === "unfollowed" ||
+    eventTypes?.has("unfollowed") === true ||
+    item.reason === "unfollowed"
+  );
+};
 
 /**
  * 没有筛选条件时，按当前来源解释"为什么这里没有记录"。
@@ -119,8 +140,8 @@ const SOURCE_EMPTY_STATE: Record<VanishArchiveSource, { title: string; descripti
     description: "整个合集从订阅目录消失、或合集里的视频被移除/失效时，会先留档到这里。",
   },
   following: {
-    title: "还没有关注账号的消失记录",
-    description: "关注账号注销，或被检测到改名时，会记录在这里。",
+    title: "还没有关注账号的历史记录",
+    description: "已取关、已注销和改过名的账号会按类别保留在这里。",
   },
   interactions: {
     title: "还没有消失的互动记录",
@@ -145,6 +166,7 @@ const Vanished = () => {
     item: CollectionArchive;
     remaining: number;
   } | null>(null);
+  const [followingEvents, setFollowingEvents] = useState<FollowingEvent[]>([]);
   const pendingCollectionDeleteRef = useRef<CollectionArchive | null>(null);
   const collectionUndoTimerRef = useRef<number | null>(null);
   const collectionUndoIntervalRef = useRef<number | null>(null);
@@ -152,11 +174,13 @@ const Vanished = () => {
   const [folders, setFolders] = useState<FavoriteFolder[]>([]);
   const [loading, setLoading] = useState(true);
   const [keyword, setKeyword] = useState("");
-  // 「全部」视图会同时渲染关注卡片与视频卡片（两套排版），已移除；默认只看收藏夹。
+  const [scope, setScope] = useState<SearchScope>("current");
+  // 默认只看收藏夹；关注与互动来源通过二级筛选视图进入。
   const [source, setSource] = useState<VanishArchiveSource>("favorites");
-  const [reason, setReason] = useState<VanishArchiveReason | "all">("all");
-  const [sort, setSort] = useState<VanishArchiveSort>("pubtime_desc");
-  /** 自定义排序下拉：原生 select 的菜单样式在不同浏览器里差异太大 */
+  const [followingView, setFollowingView] = useState<FollowingArchiveView>("unfollowed");
+  const [interactionView, setInteractionView] = useState<InteractionArchiveView>("like");
+  const [followingExpanded, setFollowingExpanded] = useState(false);
+  const [interactionsExpanded, setInteractionsExpanded] = useState(false);
   const initialSourcePickedRef = useRef(false);
   /** 档案快照里没有对应关注记录时，名字切换只在本地生效（key = 档案 id） */
   const [archiveNameOverrides, setArchiveNameOverrides] = useState<Record<string, number>>({});
@@ -193,6 +217,7 @@ const Vanished = () => {
         stored,
         legacy,
         followingList,
+        followingEventList,
         favorites,
         interactions,
         folderList,
@@ -201,6 +226,7 @@ const Vanished = () => {
         getAllVanishArchive(),
         getAllVanishedFavResources(),
         getAllFollowing(),
+        getAllFollowingEvents(),
         getAllFavResources(),
         getAllInteractions(),
         getAllFavFolders(),
@@ -218,6 +244,7 @@ const Vanished = () => {
               favorites,
               collections: [],
               following: followingList,
+              followingEvents: followingEventList,
               interactions,
               isInvalidated: isInvalidatedResource,
             }),
@@ -240,10 +267,33 @@ const Vanished = () => {
                 merged.some((item) => item.source === "collections")
               : merged.some((item) => item.source === value),
           );
-          if (first) setSource(first);
+          if (first) {
+            setSource(first);
+            if (first === "following") {
+              setFollowingView(
+                followingList.some((item) => item.status === "unfollowed") ||
+                  followingEventList.some((event) => event.type === "unfollowed")
+                  ? "unfollowed"
+                  : followingList.some((item) => item.status === "gone") ||
+                      followingEventList.some((event) => event.type === "account_gone")
+                    ? "gone"
+                    : "renamed",
+              );
+              setFollowingExpanded(true);
+            }
+            if (first === "interactions") {
+              setInteractionView(
+                merged.some((item) => item.source === "interactions" && item.kind === "like")
+                  ? "like"
+                  : "coin",
+              );
+              setInteractionsExpanded(true);
+            }
+          }
         }
       }
       setFollowing(followingList);
+      setFollowingEvents(followingEventList);
       setFolders(folderList);
     } catch (error) {
       console.error("读取消失档案失败:", error);
@@ -266,19 +316,16 @@ const Vanished = () => {
     () => new Map(following.map((item) => [item.mid, item])),
     [following],
   );
-
-  /** 标题排序用卡片上实际显示的名字：关注类可能是实时档案/快照解析出的昵称，不只是归档时的 title */
-  const archiveTitleForSort = useCallback(
-    (item: VanishArchiveItem): string => {
-      if (item.kind === "following") {
-        const source = followingByMid.get(Number(item.sourceId)) ?? snapshotAsFollowing(item);
-        if (source) return resolveDisplayNameInfo(source).name;
-        return item.title?.trim() || `UID ${item.sourceId}（名字未知）`;
-      }
-      return item.title?.trim() || "（标题未知）";
-    },
-    [followingByMid],
-  );
+  const followingEventTypesByMid = useMemo(() => {
+    const byMid = new Map<number, Set<FollowingEventType>>();
+    for (const event of followingEvents) {
+      if (event.type === "followed") continue;
+      const types = byMid.get(event.mid) ?? new Set<FollowingEventType>();
+      types.add(event.type);
+      byMid.set(event.mid, types);
+    }
+    return byMid;
+  }, [followingEvents]);
 
   /** 收藏夹 id → 名称：档案按「收藏夹 + 视频」存条目，同一条 BV 在多个夹子里会出现多条 */
   const folderIdFor = (item: VanishArchiveItem): number | null => {
@@ -430,13 +477,50 @@ const Vanished = () => {
     [],
   );
 
+  const allScopeActive = scope === "all" && keyword.trim().length > 0;
+
+  const viewItems = useMemo(() => {
+    if (allScopeActive) return archive;
+    const sourceItems = archive.filter((item) => item.source === source);
+    if (source === "interactions") {
+      return sourceItems.filter((item) => item.kind === interactionView);
+    }
+    if (source === "following") {
+      return sourceItems.filter((item) =>
+        matchesFollowingArchiveView(
+          item,
+          followingView,
+          followingByMid.get(Number(item.sourceId)),
+          followingEventTypesByMid.get(Number(item.sourceId)),
+        ),
+      );
+    }
+    return sourceItems;
+  }, [
+    allScopeActive,
+    archive,
+    followingByMid,
+    followingEventTypesByMid,
+    followingView,
+    interactionView,
+    source,
+  ]);
+
   const filtered = useMemo(() => {
-    const filter: VanishArchiveFilter = { keyword, source, reason };
-    const result = queryVanishArchive(archive, filter);
-    // 卡片显示的是"内容自身时间"（发布时间 → 收藏时间），默认排序就用它；
-    // 之前默认按 vanishedAt 排，而批量归档的 vanishedAt 几乎相同，看起来就是乱序。
-    return sortVanishArchiveItems(result, sort, archiveTitleForSort);
-  }, [archive, archiveTitleForSort, keyword, reason, sort, source]);
+    const result = queryVanishArchive(viewItems, { keyword });
+    // 固定按「最近改动」排序，不再提供手动排序。
+    // 主键是 vanishedAt（首次判定消失/状态变化）；同批条目时间常相同，
+    // 再用卡片内容时间与标题兜底，保证顺序稳定且符合直觉。
+    const timeOf = (item: VanishArchiveItem) =>
+      item.kind === "following" ? item.vanishedAt : (getArchiveDisplayTime(item)?.at ?? 0);
+    return result.slice().sort((a, b) => {
+      const byChange = b.vanishedAt - a.vanishedAt;
+      if (byChange !== 0) return byChange;
+      const byContentTime = timeOf(b) - timeOf(a);
+      if (byContentTime !== 0) return byContentTime;
+      return (a.title || a.sourceId).localeCompare(b.title || b.sourceId, "zh-CN");
+    });
+  }, [keyword, viewItems]);
 
   const visible = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
 
@@ -446,27 +530,76 @@ const Vanished = () => {
    * - 合集壳（整个合集消失）在 `collectionArchives`，需要单独读、单独渲染。
    */
   const collectionArchiveVisible = useMemo(() => {
-    // 合集级档案没有「UP 删除/其他原因」这类视频原因，原因筛选时不混进来。
-    if (source !== "collections" || reason !== "all") return [];
+    // 合集级档案没有视频类原因字段，只按关键词筛选。
+    if (source !== "collections" && !allScopeActive) return [];
     const needle = keyword.trim().toLowerCase();
-    const matched = !needle
-      ? collectionArchives
-      : collectionArchives.filter((item) => {
-          const haystack = [item.title, item.upper?.name, String(item.id), item.intro]
-            .join(" ")
-            .toLowerCase();
-          return haystack.includes(needle);
-        });
-    return sortCollectionArchives(matched, sort);
-  }, [collectionArchives, keyword, reason, sort, source]);
+    if (!needle) return collectionArchives;
+    return collectionArchives.filter((item) => {
+      const haystack = [item.title, item.upper?.name, String(item.id), item.intro]
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(needle);
+    });
+  }, [allScopeActive, collectionArchives, keyword, source]);
 
   const hasCollectionArchives = collectionArchives.length > 0;
   const visibleArchiveCount = collectionArchiveVisible.length;
   const sourceTotal =
-    source === "collections" ? filtered.length + visibleArchiveCount : filtered.length;
+    source === "collections" || allScopeActive
+      ? filtered.length + visibleArchiveCount
+      : filtered.length;
+  const followingViewCounts = useMemo(
+    () =>
+      FOLLOWING_ARCHIVE_VIEWS.map((view) => ({
+        ...view,
+        count: archive.filter(
+          (item) =>
+            item.source === "following" &&
+            matchesFollowingArchiveView(
+              item,
+              view.value,
+              followingByMid.get(Number(item.sourceId)),
+              followingEventTypesByMid.get(Number(item.sourceId)),
+            ),
+        ).length,
+      })),
+    [archive, followingByMid, followingEventTypesByMid],
+  );
+  const interactionViewCounts = useMemo(
+    () =>
+      [
+        { value: "like" as const, label: "点赞" },
+        { value: "coin" as const, label: "投币" },
+      ].map((view) => ({
+        ...view,
+        count: archive.filter((item) => item.source === "interactions" && item.kind === view.value)
+          .length,
+      })),
+    [archive],
+  );
+  const activeViewLabel = allScopeActive
+    ? "全部内容"
+    : source === "following"
+      ? (FOLLOWING_ARCHIVE_VIEWS.find((view) => view.value === followingView)?.label ?? "关注列表")
+      : source === "interactions"
+        ? interactionView === "like"
+          ? "点赞"
+          : "投币"
+        : VANISH_SOURCE_LABEL[source];
 
-  const hasActiveFilters = keyword.trim().length > 0 || reason !== "all";
-  const sourceEmptyState = SOURCE_EMPTY_STATE[source];
+  const hasActiveFilters = keyword.trim().length > 0;
+  const sourceEmptyState =
+    source === "following"
+      ? {
+          title: `还没有${FOLLOWING_ARCHIVE_VIEWS.find((view) => view.value === followingView)?.label ?? "关注"}账号`,
+          description: "关注同步会记录取关和注销状态，并保留本地观测到的曾用名。",
+        }
+      : source === "interactions"
+        ? {
+            title: `还没有消失的${interactionView === "like" ? "点赞" : "投币"}记录`,
+            description: `${interactionView === "like" ? "点赞" : "投币"}过的视频删除或变为不可见时，会留档在这里。`,
+          }
+        : SOURCE_EMPTY_STATE[source];
 
   const resetPaging = () => setVisibleCount(VANISH_PAGE_SIZE);
 
@@ -474,29 +607,6 @@ const Vanished = () => {
     setSelected((current) =>
       current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
     );
-
-  const handleExport = () => {
-    try {
-      const payload = {
-        exportedAt: new Date().toISOString(),
-        total: filtered.length,
-        items: filtered,
-      };
-      const blob = new Blob([JSON.stringify(payload, null, 2)], {
-        type: "application/json;charset=utf-8",
-      });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `vanish-archive-${new Date().toISOString().slice(0, 10)}.json`;
-      anchor.click();
-      URL.revokeObjectURL(url);
-      toast.success(`已导出 ${filtered.length} 条`);
-    } catch (error) {
-      console.error("导出消失档案失败:", error);
-      toast.error("导出失败");
-    }
-  };
 
   /**
    * 恢复到原来的 store（收藏夹 / 订阅合集 / 关注列表 / 互动记录）。
@@ -574,10 +684,9 @@ const Vanished = () => {
     }
   };
 
-  const hasFilter = reason !== "all" || keyword.trim() !== "";
   const clearFilters = () => {
     setKeyword("");
-    setReason("all");
+    setSelected([]);
     resetPaging();
   };
 
@@ -607,27 +716,52 @@ const Vanished = () => {
             <Trash2 className="h-5 w-5 shrink-0 text-pink-500" />
             <span className="truncate">消失档案</span>
           </h2>
-          <button
-            type="button"
-            title="重新读取档案"
-            aria-label="重新读取档案"
-            onClick={() => void load()}
-            className="shrink-0 rounded-md p-2 text-gray-500 transition-colors hover:bg-gray-100 hover:text-pink-500 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-pink-400"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          </button>
+          <div className="flex shrink-0 items-center gap-1">
+            <details className="group relative">
+              <summary
+                aria-label="关于消失档案"
+                title="关于消失档案"
+                className="flex h-8 w-8 cursor-pointer list-none items-center justify-center rounded-md text-gray-500 transition-colors hover:bg-gray-100 hover:text-pink-500 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-pink-400 [&::-webkit-details-marker]:hidden"
+              >
+                <Info className="h-4 w-4" aria-hidden="true" />
+              </summary>
+              <div className="absolute left-0 top-full z-30 mt-2 w-72 max-w-[calc(100vw-3rem)] rounded-xl border border-gray-200 bg-white p-4 text-xs font-normal leading-relaxed text-gray-600 shadow-xl dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-300">
+                <p className="font-medium text-gray-800 dark:text-neutral-100">
+                  消失档案保留内容消失后的快照，以及关注账号的取关、注销和改名记录。
+                </p>
+                <p className="mt-2">
+                  使用「恢复」可将快照写回原页面，档案条目仍会保留。图片字节只有「本地目录备份」会一起保存。
+                </p>
+                <p className="mt-2">
+                  「未证实」表示 B
+                  站没有明确删除标记，内容可能仍可访问。改名记录也可能对应仍在关注的账号。
+                </p>
+              </div>
+            </details>
+            <button
+              type="button"
+              title="重新读取档案"
+              aria-label="重新读取档案"
+              onClick={() => void load()}
+              className="shrink-0 rounded-md p-2 text-gray-500 transition-colors hover:bg-gray-100 hover:text-pink-500 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-pink-400"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+            </button>
+          </div>
         </div>
 
         <nav className="flex-1 overflow-y-auto p-2">
           <p className="px-3 pb-1 pt-2 text-xs font-medium text-gray-400 dark:text-neutral-500">
             来源
           </p>
-          {SOURCES.map((value) => (
+          {(["favorites", "collections"] as const).map((value) => (
             <FilterListItem
               key={value}
               active={source === value}
               onClick={() => {
                 setSource(value);
+                setScope("current");
+                setSelected([]);
                 resetPaging();
               }}
               label={VANISH_SOURCE_LABEL[value]}
@@ -637,113 +771,141 @@ const Vanished = () => {
             />
           ))}
 
-          {/* 原因只列出真实存在的，避免一屏的 0 */}
-          {REASONS.some((value) => stats.byReason[value] > 0) ? (
-            <>
-              <p className="px-3 pb-1 pt-3 text-xs font-medium text-gray-400 dark:text-neutral-500">
-                原因
-              </p>
-              <FilterListItem
-                active={reason === "all"}
-                onClick={() => {
-                  setReason("all");
-                  resetPaging();
-                }}
-                label="全部原因"
-                count={stats.total}
-              />
-              {REASONS.map((value) => {
-                const count = stats.byReason[value];
-                if (count === 0) return null;
-                return (
+          <div className="mt-1">
+            <button
+              type="button"
+              aria-expanded={followingExpanded}
+              onClick={() => {
+                const nextExpanded = !followingExpanded;
+                setFollowingExpanded(nextExpanded);
+                setSource("following");
+                setScope("current");
+                setSelected([]);
+                resetPaging();
+              }}
+              className={`mb-1 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                source === "following"
+                  ? "bg-pink-50 text-pink-600 dark:bg-pink-500/10 dark:text-pink-400"
+                  : "text-gray-600 hover:bg-gray-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              }`}
+            >
+              <span className="truncate">关注列表</span>
+              <span className="flex shrink-0 items-center gap-2 text-xs text-gray-400 dark:text-neutral-500">
+                {stats.bySource.following}
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform ${followingExpanded ? "rotate-180" : ""}`}
+                  aria-hidden="true"
+                />
+              </span>
+            </button>
+            {followingExpanded ? (
+              <div className="ml-3 border-l border-gray-200 pl-2 dark:border-neutral-700">
+                {followingViewCounts.map((view) => (
                   <FilterListItem
-                    key={value}
-                    active={reason === value}
+                    key={view.value}
+                    active={source === "following" && followingView === view.value}
                     onClick={() => {
-                      setReason(value);
+                      setSource("following");
+                      setFollowingView(view.value);
+                      setScope("current");
+                      setSelected([]);
                       resetPaging();
                     }}
-                    label={VANISH_ARCHIVE_REASON_LABEL[value]}
-                    count={count}
+                    label={view.label}
+                    count={view.count}
                   />
-                );
-              })}
-            </>
-          ) : null}
+                ))}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="mt-1">
+            <button
+              type="button"
+              aria-expanded={interactionsExpanded}
+              onClick={() => {
+                const nextExpanded = !interactionsExpanded;
+                setInteractionsExpanded(nextExpanded);
+                setSource("interactions");
+                setScope("current");
+                setSelected([]);
+                resetPaging();
+              }}
+              className={`mb-1 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                source === "interactions"
+                  ? "bg-pink-50 text-pink-600 dark:bg-pink-500/10 dark:text-pink-400"
+                  : "text-gray-600 hover:bg-gray-100 dark:text-neutral-300 dark:hover:bg-neutral-800"
+              }`}
+            >
+              <span className="truncate">互动记录</span>
+              <span className="flex shrink-0 items-center gap-2 text-xs text-gray-400 dark:text-neutral-500">
+                {stats.bySource.interactions}
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform ${interactionsExpanded ? "rotate-180" : ""}`}
+                  aria-hidden="true"
+                />
+              </span>
+            </button>
+            {interactionsExpanded ? (
+              <div className="ml-3 border-l border-gray-200 pl-2 dark:border-neutral-700">
+                {interactionViewCounts.map((view) => (
+                  <FilterListItem
+                    key={view.value}
+                    active={source === "interactions" && interactionView === view.value}
+                    onClick={() => {
+                      setSource("interactions");
+                      setInteractionView(view.value);
+                      setScope("current");
+                      setSelected([]);
+                      resetPaging();
+                    }}
+                    label={view.label}
+                    count={view.count}
+                  />
+                ))}
+              </div>
+            ) : null}
+          </div>
         </nav>
 
         <div className="border-t border-gray-200 p-3 text-xs leading-relaxed text-gray-400 dark:border-neutral-800 dark:text-neutral-500">
-          <p>找到内容消失时先存一份当时的完整快照，可随时恢复到原来的页面。</p>
+          <p>内容消失或关注账号状态变化时保留记录，可随时恢复内容快照。</p>
           <p className="mt-1">条目只增不删，已默认纳入「数据备份」。</p>
         </div>
       </aside>
 
       <main className="flex-1 overflow-y-auto">
         <div className="mx-auto max-w-[1500px] px-6 py-5 lg:px-10">
-          {/* 这个页面存在的理由必须写清楚：不写用户不知道它是干什么用的 */}
-          <details className="group mb-5 rounded-xl border border-pink-100 bg-pink-50/60 text-xs leading-relaxed text-pink-700 dark:border-pink-500/20 dark:bg-pink-500/5 dark:text-pink-200">
-            <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 [&::-webkit-details-marker]:hidden">
-              <Inbox className="h-4 w-4 shrink-0" />
-              <span className="font-medium">关于消失档案</span>
-              <ChevronDown className="ml-auto h-4 w-4 transition-transform group-open:rotate-180" />
-            </summary>
-            <div className="space-y-1 border-t border-pink-200/60 px-4 py-3 dark:border-pink-500/20">
-              <p className="font-medium">
-                档案是内容消失后的唯一副本，图片字节只有「本地目录备份」才会一起保存。
-              </p>
-              <p className="text-pink-600/90 dark:text-pink-200/80">
-                收藏、订阅合集、关注与互动四处的内容一旦在 B 站查不到，快照就会留在这里；
-                点「恢复」可以把快照写回收藏夹 / 关注列表等原来的页面，档案条目本身保留。
-              </p>
-              <p className="text-pink-600/90 dark:text-pink-200/80">
-                标「未证实」的条目只凭标题里的占位文案判定，B
-                站没有给出明确的删除标记，稿件可能仍然可访问。
-                标「改过曾用名」的关注**并没有消失**——它进档案是因为曾用名在 B
-                站查不到，只有本地留了这一份。
-              </p>
-            </div>
-          </details>
-
           <div className="ui-filter-bar mb-6 flex flex-col justify-between gap-4 rounded-xl border border-gray-100 bg-white p-4 shadow-sm md:flex-row md:items-center dark:border-neutral-800 dark:bg-neutral-900">
-            <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
-              {VANISH_SOURCE_LABEL[source]}
+            <h1 className="flex min-w-0 items-center gap-2 text-xl font-bold text-gray-900 dark:text-neutral-100">
+              <span className="truncate">{activeViewLabel}</span>
               <span className="whitespace-nowrap rounded-full border border-gray-100 bg-gray-50 px-2 py-1 text-sm font-normal text-gray-500 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-400">
                 {sourceTotal} 条
               </span>
             </h1>
 
             <div className="flex flex-wrap items-center gap-3">
-              <SearchInput
-                className={`${SEARCH_INPUT_PILL_CLASS} w-72`}
-                inputClassName={SEARCH_INPUT_FIELD_CLASS}
-                value={keyword}
-                onChange={(value) => {
+              <ScopedSearchBar
+                className="w-full sm:w-96 lg:w-[32rem]"
+                scope={scope}
+                onScopeChange={(value) => {
+                  setScope(value);
+                  setSelected([]);
+                  resetPaging();
+                }}
+                keyword={keyword}
+                onKeywordChange={(value) => {
                   setKeyword(value);
+                  setSelected([]);
                   resetPaging();
                 }}
                 onClear={() => {
                   setKeyword("");
+                  setSelected([]);
                   resetPaging();
                 }}
                 placeholder="搜索标题、UP 主、BV 号…"
                 ariaLabel="搜索消失档案"
-              />
-
-              <SortMenu
-                value={sort}
-                options={SORTS.map((option) => ({ value: option.key, label: option.label }))}
-                onChange={(value) => {
-                  setSort(value);
-                  resetPaging();
-                }}
-                ariaLabel="排序消失档案"
-                leadingIcon={
-                  <ArrowDownUp
-                    className="h-3.5 w-3.5 text-gray-400 dark:text-neutral-500"
-                    aria-hidden="true"
-                  />
-                }
-                showCheck
               />
 
               {stats.total > 0 ? (
@@ -753,26 +915,17 @@ const Vanished = () => {
                     setManaging((value) => !value);
                     setSelected([]);
                   }}
-                  className={`rounded-full border px-3 py-1.5 text-xs transition-colors ${
+                  className={`shrink-0 whitespace-nowrap rounded-full border px-4 py-1.5 text-sm transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-pink-400/60 ${
                     managing
                       ? "border-pink-300 bg-pink-50 text-pink-600 dark:border-pink-500/40 dark:bg-pink-500/10 dark:text-pink-400"
-                      : "border-gray-200 text-gray-600 hover:border-pink-300 hover:text-pink-500 dark:border-neutral-700 dark:text-neutral-300"
+                      : "border-gray-200 text-gray-600 hover:border-pink-300 hover:text-pink-500 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-pink-500/50 dark:hover:text-pink-400"
                   }`}
                 >
                   {managing ? "退出管理" : "管理档案"}
                 </button>
               ) : null}
-              <button
-                type="button"
-                onClick={handleExport}
-                disabled={filtered.length === 0}
-                className="rounded-full border border-gray-200 px-3 py-1.5 text-xs text-gray-600 transition-colors hover:border-pink-300 hover:text-pink-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-pink-500/50 dark:hover:text-pink-400"
-              >
-                导出当前结果
-              </button>
             </div>
           </div>
-
           {loading ? (
             <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-5">
               {Array.from({ length: 8 }).map((_, index) => (
@@ -789,8 +942,8 @@ const Vanished = () => {
                 还没有任何消失档案
               </p>
               <p className="mt-2 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">
-                当收藏、订阅合集里的内容在 B 站查不到时，插件会在移除本地记录之前先留档到这里；
-                关注账号注销、点赞过的稿件被删也一并收入。开启对应的自动同步后，它会自己攒起来。
+                收藏、订阅合集和互动里的内容消失时会留档；关注账号取关、注销或改名的记录也会保留。
+                开启对应的自动同步后，它会自己攒起来。
               </p>
             </div>
           ) : sourceTotal === 0 ? (
@@ -801,7 +954,7 @@ const Vanished = () => {
               </p>
               <p className="mt-2 text-xs leading-relaxed text-gray-400 dark:text-neutral-500">
                 {hasActiveFilters
-                  ? "当前关键词或筛选条件没有命中任何档案。"
+                  ? "当前搜索关键词没有命中任何档案。"
                   : sourceEmptyState.description}
               </p>
               {hasActiveFilters ? (
@@ -810,13 +963,14 @@ const Vanished = () => {
                   onClick={clearFilters}
                   className="mt-4 rounded-full border border-gray-200 px-4 py-1.5 text-xs text-gray-600 transition-colors hover:border-pink-300 hover:text-pink-500 dark:border-neutral-700 dark:text-neutral-300 dark:hover:border-pink-500/50 dark:hover:text-pink-400"
                 >
-                  清除筛选
+                  清除搜索
                 </button>
               ) : null}
             </div>
           ) : (
             <>
-              {source === "collections" && collectionArchiveVisible.length > 0 ? (
+              {(source === "collections" || allScopeActive) &&
+              collectionArchiveVisible.length > 0 ? (
                 <div className="mb-5">
                   <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-gray-800 dark:text-neutral-200">
                     <Layers className="h-4 w-4 text-sky-500" />
@@ -847,6 +1001,7 @@ const Vanished = () => {
                       managing={managing}
                       selected={selected.includes(item.id)}
                       selectedFormerNameIndex={archiveNameOverrides[item.id]}
+                      historicalEventTypes={followingEventTypesByMid.get(Number(item.sourceId))}
                       onSelectFormerName={(index) =>
                         void handleSelectArchiveFormerName(item, index)
                       }
@@ -953,7 +1108,7 @@ const Vanished = () => {
           if (deleteConfirm) void handleDeleteSelected(deleteConfirm);
         }}
         title={`确认删除这 ${deleteConfirm?.length ?? 0} 条档案？`}
-        description="档案是内容消失后的唯一副本，删除后无法撤销、也无法从 B 站重新同步回来。如果只是想让它从列表里消失，可以先用「导出当前结果」留一份。"
+        description="档案是内容消失后的唯一副本，删除后无法撤销，也无法从 B 站重新同步回来。"
         confirmLabel={
           deleteWait > 0 ? `请稍候 ${deleteWait} 秒…` : `确认删除 ${deleteConfirm?.length ?? 0} 条`
         }
